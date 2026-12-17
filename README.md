@@ -30,7 +30,7 @@
 - **Resilient Lifecycle & Network Hygiene**: Direct Win32 `CreateProcessW` silent core hosting, graceful `PATCH`/`PUT` TUN teardown, two-stage delayed `DnsFlushResolverCache`, IPv4 forwarding loopback conflict guard, and atomic system proxy registry restoration.
 - **Out-of-the-Box Precision Routing**: Ships with finely tuned DNS anti-leak policies, protocol sniffing, multi-subscription aggregation, and binary `.mrs` rulesets under [`config/`](config/).
 
-> *Repository Scope: This repository hosts dekisugiwin's full C# GUI source ([`src-cs/`](src-cs/)), build script ([`build_pure_cs.ps1`](build_pure_cs.ps1)), routing profiles & rulesets ([`config/`](config/)), synchronized multi-platform profiles ([`profiles/`](profiles/), for Android `BoxForKernelSU` & Router `MerlinClash2`), and reproducible GitHub Actions release workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)).*
+> *Repository Scope: This repository hosts dekisugiwin's full C# GUI source ([`src-cs/`](src-cs/)), build script ([`build_pure_cs.ps1`](build_pure_cs.ps1)), routing templates & `.mrs` rulesets ([`config/`](config/)), and reproducible GitHub Actions release workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)).*
 
 ---
 
@@ -55,8 +55,6 @@
   - **Original Mode (`config/original.yaml`) with Real Core Pre-Check**:
     - Paste your own Clash/Mihomo profile URL and click **Download Config**.
     - Downloads into a staging file and executes real **`clash-amd64 -t`** verification before replacing `original.yaml`, preventing broken configs from overwriting a working profile.
-  - **Synchronized Multi-Platform Profiles ([`profiles/`](profiles/))**:
-    - Derives synchronized templates directly from [`config/default.yaml`](config/default.yaml) via [`scripts/sync_profiles.ps1`](scripts/sync_profiles.ps1) for **Android (`BoxForKernelSU` pure TUN)** and **Router (`ASUS TUF-BE3600 + MerlinClash2`)** (kept outside Windows portable release bundles).
 
 - **🛠️ Windows Toolkit & Integrity-Verified Self-Updates**
   - **UWP Loopback Exemption Manager**: Tracked batch exemption manager that removes only entries added by dekisugiwin when reset.
@@ -102,7 +100,7 @@ This produces `build\dekisugiwin.exe` cleanly from [`src-cs/`](src-cs/). Note th
 - **深耕细节的生命周期与网络自愈**：底层 Win32 `CreateProcessW` 无窗托管内核、退出或切模式前优雅关闭 TUN 网卡并配合两阶段延时 DNS 刷新、IPv4 Forwarding 回环冲突检测、系统代理原子还原，以及主窗体随动双语弹窗，有效避免断网残留与界面假死。
 - **开箱即用的精调分流配置体系**：仓库 [`config/`](config/) 目录内置经过长期打磨的防泄露 DNS、Fake-IP、协议嗅探、`gvisor` TUN 与 `.mrs` 二进制分流配置，填入订阅即可直接投入使用。
 
-> *仓库说明：本仓库完整托管 dekisugiwin 的 C# 控制面板源码（[`src-cs/`](src-cs/)）、纯 `csc.exe` 构建脚本（[`build_pure_cs.ps1`](build_pure_cs.ps1)）、预设分流配置与规则（[`config/`](config/)）、多端同步配置模板（[`profiles/`](profiles/)，覆盖 Android 与路由器 MerlinClash2），以及云端透明编译组装工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）。*
+> *仓库说明：本仓库完整托管 dekisugiwin 的 C# 控制面板源码（[`src-cs/`](src-cs/)）、纯 `csc.exe` 构建脚本（[`build_pure_cs.ps1`](build_pure_cs.ps1)）、预设分流配置与规则（[`config/`](config/)），以及云端透明编译组装工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）。*
 
 ---
 
@@ -127,8 +125,6 @@ This produces `build\dekisugiwin.exe` cleanly from [`src-cs/`](src-cs/). Note th
   - **原生模式（`config/original.yaml`）**：
     - 填写原生订阅链接后直接点击 **下载原生配置 / Download Config**，一步到位免去多余“保存 URL”操作。
     - 拉取后先写入临时文件并调用真实内核执行 **`clash-amd64 -t`** 校验，验证通过才会替换生效，避免错误配置覆盖已有可用文件。
-  - **多端同步配置（[`profiles/`](profiles/)）**：
-    - 基于 [`config/default.yaml`](config/default.yaml) 由 [`scripts/sync_profiles.ps1`](scripts/sync_profiles.ps1) 单源派生并校验 **Android（`BoxForKernelSU` 纯 TUN）** 与 **路由器（`ASUS TUF-BE3600 + MerlinClash2`）** 配置模板，且不打入 Windows 便携发行包。
 
 - **🛠️ 系统工具箱与安全防线**
   - **UWP 回环豁免追踪管理**：一键扫码与批量勾选 Windows 应用商店 / UWP 应用豁免；后台记录追踪由本工具添加的豁免，重置时绝不误伤用户原有系统设置。

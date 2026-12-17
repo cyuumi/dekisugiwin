@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 修复 [`NodesView.Providers.cs`](src-cs/UI/Views/NodesView.Providers.cs) 中 `SyncProxyGroupsCardDelays` 与 `SyncProxyProvidersCards` 仅对比节点总数而不比对节点名称/顺序的问题（改用 `AreStringListsEqualOrdinal` 逐项校验策略组顺序、组内成员及已渲染 `ProxyNodeCard` 名称，并在订阅节点更新后同步校验 `ExtractProviderNodeNames`）。
   - 在 [`ProxyHelpers.cs`](src-cs/Core/ProxyHelpers.cs) 的组测速与单节点测速中改以权威 `proxies[groupName]["all"]` 为基准校验卡片是否过期（确保包含订阅 `use:` 节点的策略组零误报），过期时自动通过防抖回调触发 `RefreshData()` 无感重绘；并在 [`FormMain.cs`](src-cs/UI/FormMain.cs) 前台唤醒时若停留在节点页则自动刷新状态。
 - **myQNAPcloud DDNS 直连解析兜底闭环**：
-  - 将 `+.myqnapcloud.com`、`+.myqnapcloud.io` 同步加入 [`config/default.yaml`](config/default.yaml)（并全端派生至 `config/config.yaml` 及 [`profiles/`](profiles/)）的 `dns.nameserver-policy` 国内直连解析规则中，与现有的 `fake-ip-filter` 及前置 `🌐 Direct` 规则构成完整闭环，确保路由下级 NAS 在代理全断或异常时 DDNS 仍可直连解析并准确上报宽带公网 IP（同时保留 `qnap.com` 走代理下载）。
+  - 将 `+.myqnapcloud.com`、`+.myqnapcloud.io` 加入 [`config/default.yaml`](config/default.yaml) 的 `dns.nameserver-policy` 国内直连解析规则中，与现有的 `fake-ip-filter` 及前置 `🌐 Direct` 规则构成完整闭环，确保路由下级 NAS 在代理全断或异常时 DDNS 仍可直连解析并准确上报宽带公网 IP（同时保留 `qnap.com` 走代理下载）。
 
 ### Changed & Optimized / 配置精简与去重
 - **国内策略组精简与缓存冲突修复**：
@@ -35,8 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **启动与运行前 CPU / 内核指令集兼容性自动检测（兼容版引导）**：
   - 在 [`CoreLifecycleEngine`](src-cs/Core/CoreLifecycleEngine.cs) 中新增多维 CPU 与内置内核架构兼容性检测（识别内核 `GOAMD64` 级别，结合 Windows 10+ `HasAvx2()` 与无窗静默 `clash-amd64.exe -v` 权威探针，确保 **Win7 支持 AVX2 的处理器零误报**、`GOAMD64=v1` 兼容版零子进程开销）。
   - 主窗体 [`FormMain`](src-cs/UI/FormMain.cs) 启动时异步检测并在不兼容时弹出莫兰迪双语引导框，明确提示改用 **兼容版 (`dekisugiwin-*-compatible.zip`, `GOAMD64=v1`)** 并支持一键打开发布页；开机 `-Startup` / `-minimized` 最小化启动到托盘时不卡在后台，先推送系统托盘警告气泡并在首次唤醒主窗口时弹窗提示；同时在启动/重启核心与 `mihomo -t` 校验前前置拦截，避免标准版核心在老旧 CPU/虚拟机上闪退报晦涩错误。
-- **多端配置单源协同维护（[`profiles/`](profiles/)）**：
-  - 新增 [`profiles/androidbox4.yaml`](profiles/androidbox4.yaml)（Android `BoxForKernelSU` 纯 TUN 版：`tun.stack: system`、`2000::/3` 排除、`🌐 Direct` `ip-version: ipv4` 与 OPPO 互联兼容）、[`profiles/routerMC2.yaml`](profiles/routerMC2.yaml)（`ASUS TUF-BE3600 + MerlinClash2` 版：`find-process-mode: off`、`external-controller: 0.0.0.0:9090`、移除 20 条 Android `PROCESS-NAME` 规则，完整保留 `ipv6: true`、`tun:`（默认关闭）与 `external-ui`）与 [`profiles/README.md`](profiles/README.md) 差异及部署说明；手机与路由器模板均默认取消全部 3 路订阅槽（`1.Main` / `2.Back` / `3.Extra`）及其 21 个地区子组的 `hidden: true` 并取消 `Main Proxy` 下对应注释（桌面端仍保留由 C# 客户端动态切换），统一由 [`config/default.yaml`](config/default.yaml) 单源派生校验，且隔离于 Windows Release 打包清单之外。
 
 ## [1.0.0] - 2026-11-16
 

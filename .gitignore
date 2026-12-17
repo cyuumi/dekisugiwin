@@ -15,9 +15,10 @@
 /.tools/
 /_archive/
 /_local/
+/profiles/
+/scripts/
 /scratch/
 /archive_pre_proxy_sidebar/
-/scripts/.private-denylist.txt
 *.bak
 *.bak_*
 *.log

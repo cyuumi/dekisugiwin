@@ -38,13 +38,36 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify single-source profiles and leak-free config
+      - name: Verify encoding and leak-free default.yaml
         shell: powershell
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $ErrorActionPreference = "Stop"
-          & ".\scripts\sync_profiles.ps1" -Check -SkipKernelTest
-          if ($LASTEXITCODE -ne 0) { throw "Profile sync/leak verification failed." }
+          $defPath = (Resolve-Path ".\config\default.yaml").Path
+          $bytes = [System.IO.File]::ReadAllBytes($defPath)
+          if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+              throw "config/default.yaml must NOT contain a UTF-8 BOM."
+          }
+          $utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
+          $txt = $utf8Strict.GetString($bytes)
+          if ($txt.Contains("`r")) { throw "config/default.yaml must use pure LF line endings." }
+
+          $ppMatch = [regex]::Match($txt, '(?ms)^proxy-providers:\n(?:[ \t]+[^\n]*\n?)*')
+          if (-not $ppMatch.Success) { throw "Missing proxy-providers section in config/default.yaml" }
+          foreach ($line in ($ppMatch.Value -split "`n")) {
+              if ($line -match '^[ \t]+url:' -and $line -notmatch '^[ \t]+url:[ \t]*(?:""|'''')[ \t]*(?:#.*)?$') {
+                  throw "Non-empty proxy-providers url detected in config/default.yaml"
+              }
+          }
+          foreach ($rx in @(
+              'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}',
+              'https?://[^\s"''<>]+[?&](token|key|sub|password)=[^\s"''<>&]+',
+              '(?m)^\s*secret\s*:\s*["'']?[^\s"''#]+',
+              '(?m)^\s*-?\s*(server|password|uuid)\s*:\s*["'']?[^\s"''#]+'
+          )) {
+              if ($txt -match $rx) { throw "Secret/credential pattern detected in config/default.yaml ($rx)" }
+          }
+          Write-Host "config/default.yaml verified cleanly (UTF-8 NoBOM, LF, zero secrets)." -ForegroundColor Green
 
       - name: Build dekisugiwin.exe cleanly from src-cs
         shell: powershell
