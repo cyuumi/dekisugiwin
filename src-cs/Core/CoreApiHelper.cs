@@ -1,0 +1,381 @@
+﻿using System;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Xml;
+using System.Diagnostics;
+using Microsoft.Win32;
+using System.Security.Principal;
+using System.Security.AccessControl;
+using System.Collections.Generic;
+using dekisugiwin.Common;
+using dekisugiwin.UI.Controls;
+
+namespace dekisugiwin.Core
+{
+// Mihomo controller HTTP API client and proxy/group state preloader.
+public class CoreApiHelper {
+        private static bool IsLoopbackUrl(string url) {
+            try {
+                Uri u = new Uri(url);
+                return u.IsLoopback;
+            } catch {
+                return false;
+            }
+        }
+        private static string ResolveLocalSecret(string url, string explicitSecret) {
+            if (!string.IsNullOrEmpty(explicitSecret)) return explicitSecret;
+            if (!IsLoopbackUrl(url)) return "";
+            return CoreLifecycleEngine.GetConfiguredSecret();
+        }
+        public static HttpWebRequest CreateControllerRequest(string url, string method, int timeoutMs, string secret = "") {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Proxy = null;
+            req.Method = method;
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            string effSecret = ResolveLocalSecret(url, secret);
+            if (!string.IsNullOrEmpty(effSecret)) {
+                req.Headers["Authorization"] = "Bearer " + effSecret;
+            }
+            return req;
+        }
+        private static HttpWebRequest CreateLocalRequest(string url, string method, int timeoutMs, string secret = "") {
+            return CreateControllerRequest(url, method, timeoutMs, secret);
+        }
+        private static bool HttpSendJson(string url, string method, string json, int timeout = 3000, string secret = "") {
+            try {
+                var req = CreateLocalRequest(url, method, timeout, secret);
+                byte[] bytes = Encoding.UTF8.GetBytes(json);
+                req.ContentType = "application/json";
+                req.ContentLength = bytes.Length;
+                using (var st = req.GetRequestStream()) {
+                    st.Write(bytes, 0, bytes.Length);
+                }
+                using (var resp = (HttpWebResponse)req.GetResponse()) {
+                    return ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300);
+                }
+            } catch { return false; }
+        }
+        public static void CloseAllConnections(string controllerPort = "9090", int timeoutMs = 3000) {
+            try {
+                string p = string.IsNullOrEmpty(controllerPort) ? "9090" : controllerPort;
+                var req = CreateLocalRequest("http://127.0.0.1:" + p + "/connections", "DELETE", timeoutMs);
+                using (var resp = req.GetResponse()) {}
+            } catch {}
+        }
+        public static bool ReloadConfig(string path, out string errorMsg, string controllerPort = "9090") {
+            return ReloadConfig(path, out errorMsg, controllerPort, false);
+        }
+        public static bool ReloadConfig(string path, out string errorMsg, string controllerPort, bool force) {
+            errorMsg = "";
+            try {
+                string p = string.IsNullOrEmpty(controllerPort) ? "9090" : controllerPort;
+                string json = string.IsNullOrEmpty(path) ? "{\"path\":\"\"}" : "{\"path\":\"" + path.Replace("\\", "\\\\") + "\"}";
+                string endpoint = "http://127.0.0.1:" + p + "/configs" + (force ? "?force=true" : "");
+                var req = CreateLocalRequest(endpoint, "PUT", 30000);
+                byte[] bytes = Encoding.UTF8.GetBytes(json);
+                req.ContentType = "application/json";
+                req.ContentLength = bytes.Length;
+                using (var st = req.GetRequestStream()) {
+                    st.Write(bytes, 0, bytes.Length);
+                }
+                using (var resp = (HttpWebResponse)req.GetResponse()) {
+                    if ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300) {
+                        CloseAllConnections(p);
+                        return true;
+                    }
+                }
+            } catch (WebException wex) {
+                try {
+                    if (wex.Response != null) {
+                        using (var stream = wex.Response.GetResponseStream())
+                        using (var reader = new StreamReader(stream)) {
+                            errorMsg = reader.ReadToEnd();
+                        }
+                    }
+                } catch {}
+                if (string.IsNullOrEmpty(errorMsg)) {
+                    errorMsg = wex.Message;
+                }
+            } catch (Exception ex) {
+                errorMsg = ex.Message;
+            }
+            return false;
+        }
+        public static bool TryPatchTun(bool enable, string controllerPort = "9090", int timeoutMs = 3000) {
+            string p = string.IsNullOrEmpty(controllerPort) ? "9090" : controllerPort;
+            string json = "{\"tun\":{\"enable\":" + (enable ? "true" : "false") + "}}";
+            return HttpSendJson("http://127.0.0.1:" + p + "/configs", "PATCH", json, timeoutMs);
+        }
+        public static void PatchTun(bool enable, string controllerPort = "9090", int timeoutMs = 3000) {
+            TryPatchTun(enable, controllerPort, timeoutMs);
+        }
+        public static bool PatchMode(string mode, string controllerPort = "9090") {
+            if (string.IsNullOrEmpty(mode)) return false;
+            string p = string.IsNullOrEmpty(controllerPort) ? "9090" : controllerPort;
+            string json = "{\"mode\":\"" + mode.ToLowerInvariant() + "\"}";
+            return HttpSendJson("http://127.0.0.1:" + p + "/configs", "PATCH", json, 3000);
+        }
+        public static string GetCurrentMode(string controllerPort = "9090") {
+            try {
+                string p = string.IsNullOrEmpty(controllerPort) ? "9090" : controllerPort;
+                string json = HttpGet("http://127.0.0.1:" + p + "/configs", 3000);
+                if (!string.IsNullOrEmpty(json)) {
+                    int idx = json.IndexOf("\"mode\":\"", StringComparison.OrdinalIgnoreCase);
+                    if (idx >= 0) {
+                        int s = idx + 8;
+                        int e = json.IndexOf("\"", s);
+                        if (e > s) return json.Substring(s, e - s);
+                    }
+                }
+            } catch {}
+            return "";
+        }
+        public static void AsyncGetCurrentMode(string controllerPort, Action<string> callback) {
+            ThreadPool.QueueUserWorkItem(_ => {
+                try {
+                    string mode = GetCurrentMode(controllerPort);
+                    if (callback != null && !string.IsNullOrEmpty(mode)) {
+                        callback(mode);
+                    }
+                } catch {}
+            });
+        }
+        public static void AsyncGetCurrentModeUi(System.Windows.Forms.Control invoker, string controllerPort, Action<string> callback) {
+            ThreadPool.QueueUserWorkItem(_ => {
+                try {
+                    string mode = GetCurrentMode(controllerPort);
+                    if (!string.IsNullOrEmpty(mode) && invoker != null && !invoker.IsDisposed && invoker.IsHandleCreated && callback != null) {
+                        string captured = mode;
+                        invoker.BeginInvoke(new Action(() => {
+                            try { callback(captured); } catch {}
+                        }));
+                    }
+                } catch {}
+            });
+        }
+        public static string HttpGet(string url, int timeout = 3000, string secret = "") {
+            try {
+                var req = CreateLocalRequest(url, "GET", timeout, secret);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var stream = resp.GetResponseStream())
+                using (var reader = new StreamReader(stream, Encoding.UTF8)) {
+                    return reader.ReadToEnd();
+                }
+            } catch { return ""; }
+        }
+        public static bool HttpPutJson(string url, string json, int timeout = 3000, string secret = "") {
+            return HttpSendJson(url, "PUT", json, timeout, secret);
+        }
+        public static string ExtractJsonMessage(string body) {
+            if (string.IsNullOrEmpty(body)) return "";
+            var m = Regex.Match(body, "\"message\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+            if (m.Success) {
+                return m.Groups[1].Value
+                    .Replace("\\\"", "\"")
+                    .Replace("\\\\", "\\")
+                    .Replace("\\u0026", "&")
+                    .Replace("\\u003c", "<")
+                    .Replace("\\u003e", ">");
+            }
+            return body.Trim();
+        }
+        public static bool HttpPutJsonWithDetail(string url, string json, int timeout, string secret, out string errorMsg) {
+            errorMsg = "";
+            try {
+                var req = CreateControllerRequest(url, "PUT", timeout, secret);
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(json ?? "");
+                req.ContentType = "application/json";
+                req.ContentLength = bytes.Length;
+                using (var st = req.GetRequestStream()) {
+                    st.Write(bytes, 0, bytes.Length);
+                }
+                using (var resp = (HttpWebResponse)req.GetResponse()) {
+                    return ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300);
+                }
+            } catch (WebException wex) {
+                if (wex.Response != null) {
+                    try {
+                        using (var resp = (HttpWebResponse)wex.Response)
+                        using (var rdr = new StreamReader(resp.GetResponseStream(), System.Text.Encoding.UTF8)) {
+                            errorMsg = ExtractJsonMessage(rdr.ReadToEnd());
+                        }
+                    } catch {
+                        errorMsg = wex.Message;
+                    }
+                } else {
+                    errorMsg = wex.Status == WebExceptionStatus.Timeout ? "请求超时 / Timeout" : wex.Message;
+                }
+                return false;
+            } catch (Exception ex) {
+                errorMsg = ex.Message;
+                return false;
+            }
+        }
+        public static void HttpGetAsync(string url, int timeout = 10000) {
+            ThreadPool.QueueUserWorkItem(_ => {
+                try {
+                    HttpGet(url, timeout);
+                } catch {}
+            });
+        }
+        public static void HttpGetAsyncUi(System.Windows.Forms.Control invoker, string url, int timeout, Action<string> onResult) {
+            ThreadPool.QueueUserWorkItem(_ => {
+                string res = "";
+                try {
+                    res = HttpGet(url, timeout, "");
+                } catch {}
+                if (invoker != null && !invoker.IsDisposed && invoker.IsHandleCreated && onResult != null) {
+                    try {
+                        string captured = res;
+                        invoker.BeginInvoke(new Action(() => {
+                            try { onResult(captured); } catch {}
+                        }));
+                    } catch {}
+                }
+            });
+        }
+    }
+    public class ProxyPreloadHelper {
+        public static string CachedProxiesJson = null;
+        public static string CachedProvidersJson = null;
+        public static int CachedProvidersCount = 0;
+        public static volatile bool ProvidersFetchCompleted = false;
+        private static long _preloadVersion = 0;
+        private static int _preloadingProxies = 0;
+        private static int _preloadingProviders = 0;
+
+        public static long GetPreloadVersion() {
+            return Interlocked.Read(ref _preloadVersion);
+        }
+
+        private static void BumpVersion() {
+            Interlocked.Increment(ref _preloadVersion);
+        }
+
+        public static bool HasRealProxies(string json) {
+            if (string.IsNullOrEmpty(json)) return false;
+            return Regex.IsMatch(json, "\"type\"\\s*:\\s*\"(?!Selector|URLTest|Fallback|LoadBalance|Compatible|Direct|Reject|Pass)[^\"]+\"", RegexOptions.IgnoreCase);
+        }
+
+        public static bool HasLoadedExternalProviders(string json) {
+            if (string.IsNullOrEmpty(json)) return false;
+            // Compatible 组固定返回 0001-01-01，只有真实外置 HTTP/File 订阅加载成功后才会出现真实年份 updatedAt
+            return Regex.IsMatch(json, "\"updatedAt\"\\s*:\\s*\"(?!0001-)\\d{4}-");
+        }
+
+        public static void StartPreload(string baseUrl) {
+            string cleanBase = (baseUrl ?? "").TrimEnd('/');
+            if (string.IsNullOrEmpty(cleanBase)) return;
+
+            if (Interlocked.CompareExchange(ref _preloadingProxies, 1, 0) == 0) {
+                ThreadPool.QueueUserWorkItem(_ => {
+                    try {
+                        int stableTicks = 0;
+                        bool hasAnyReal = false;
+                        for (int retry = 0; retry < 60; retry++) {
+                            string pJson = CoreApiHelper.HttpGet(cleanBase + "/proxies", 3000, "");
+                            if (!string.IsNullOrEmpty(pJson) && HasRealProxies(pJson)) {
+                                hasAnyReal = true;
+                                if (!string.Equals(CachedProxiesJson, pJson, StringComparison.Ordinal)) {
+                                    CachedProxiesJson = pJson;
+                                    BumpVersion();
+                                    stableTicks = 0;
+                                } else {
+                                    stableTicks++;
+                                }
+                                if (ProvidersFetchCompleted && stableTicks >= 3) {
+                                    break;
+                                }
+                            } else if (hasAnyReal && ProvidersFetchCompleted) {
+                                break;
+                            }
+                            Thread.Sleep(250);
+                        }
+                    } catch {}
+                    finally {
+                        _preloadingProxies = 0;
+                    }
+                });
+            }
+
+            if (Interlocked.CompareExchange(ref _preloadingProviders, 1, 0) == 0) {
+                ProvidersFetchCompleted = false;
+                ThreadPool.QueueUserWorkItem(_ => {
+                    try {
+                        int stableLoadedTicks = 0;
+                        int lastJsonLen = -1;
+                        int lastLoadedCount = 0;
+                        for (int retry = 0; retry < 60; retry++) {
+                            string provJson = CoreApiHelper.HttpGet(cleanBase + "/providers/proxies", 4000, "");
+                            if (!string.IsNullOrEmpty(provJson)) {
+                                var extMatches = Regex.Matches(provJson, "\"vehicleType\"\\s*:\\s*\"(?!Compatible)[^\"]+\"");
+                                int extTotal = extMatches.Count;
+                                int extLoaded = Regex.Matches(provJson, "\"updatedAt\"\\s*:\\s*\"(?!0001-)\\d{4}-").Count;
+                                if (extTotal > 0) {
+                                    CachedProvidersCount = extTotal;
+                                }
+                                bool changed = !string.Equals(CachedProvidersJson, provJson, StringComparison.Ordinal);
+                                CachedProvidersJson = provJson;
+                                if (changed || extLoaded > lastLoadedCount) {
+                                    BumpVersion();
+                                }
+                                if (extLoaded > lastLoadedCount) {
+                                    lastLoadedCount = extLoaded;
+                                    // 外置 provider 新加载后，立刻联动拉一次 /proxies 以补全区域组（如 Main / JP）
+                                    try {
+                                        string latestProxies = CoreApiHelper.HttpGet(cleanBase + "/proxies", 3000, "");
+                                        if (!string.IsNullOrEmpty(latestProxies) && !string.Equals(CachedProxiesJson, latestProxies, StringComparison.Ordinal)) {
+                                            CachedProxiesJson = latestProxies;
+                                            BumpVersion();
+                                        }
+                                    } catch {}
+                                }
+                                if (extTotal > 0 && extLoaded >= extTotal) {
+                                    if (provJson.Length == lastJsonLen) {
+                                        stableLoadedTicks++;
+                                        if (stableLoadedTicks >= 2) break;
+                                    } else {
+                                        stableLoadedTicks = 0;
+                                    }
+                                    lastJsonLen = provJson.Length;
+                                }
+                            }
+                            Thread.Sleep(250);
+                        }
+                    } catch {}
+                    finally {
+                        ProvidersFetchCompleted = true;
+                        try {
+                            string finalProxies = CoreApiHelper.HttpGet(cleanBase + "/proxies", 3000, "");
+                            if (!string.IsNullOrEmpty(finalProxies) && HasRealProxies(finalProxies) && !string.Equals(CachedProxiesJson, finalProxies, StringComparison.Ordinal)) {
+                                CachedProxiesJson = finalProxies;
+                                BumpVersion();
+                            }
+                        } catch {}
+                        _preloadingProviders = 0;
+                    }
+                });
+            }
+        }
+        public static void ResetProvidersCache() {
+            CachedProvidersJson = null;
+            ProvidersFetchCompleted = false;
+            BumpVersion();
+        }
+        public static void ResetAllCache() {
+            CachedProxiesJson = null;
+            CachedProvidersJson = null;
+            CachedProvidersCount = 0;
+            ProvidersFetchCompleted = false;
+            BumpVersion();
+        }
+    }
+}

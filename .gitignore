@@ -1,0 +1,41 @@
+# ---- Build output ----
+/build/
+/dist/
+/dekisugiwin.exe
+*.zip
+
+# ---- Upstream runtime binaries & WebUI assets (fetched on release build) ----
+/bin/
+/config/Web/
+/config/geoip.metadb
+/config/GeoSite.dat
+/config/geosite.dat
+
+# ---- Local-only scratch / backups / private tools ----
+/.tools/
+/_archive/
+/_local/
+/scratch/
+/archive_pre_proxy_sidebar/
+/scripts/.private-denylist.txt
+*.bak
+*.bak_*
+*.log
+
+# ---- Runtime state & personal data: never commit ----
+/config/settings.xml
+/config/original.yaml
+/config/original*.yaml
+/config/cache.db
+/config/*.db
+/config/log/
+/config/proxies/
+/config/cache/
+/config/nonexistent.yaml
+/config/*.bak*
+/debug/
+
+# ---- Secrets ----
+.env
+*.token
+upload_asset_*.ps1

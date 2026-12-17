@@ -1,0 +1,159 @@
+name: Source Build & Cloud Release Packager
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag to build & package (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      mihomo_tag:
+        description: 'Optional stable Mihomo tag (leave empty for latest stable vX.Y.Z)'
+        required: false
+        default: ''
+      zashboard_tag:
+        description: 'Optional Zashboard release tag (leave empty for latest release)'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Publish release publicly after upload? (false keeps Draft for review)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-package:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TARGET_VERSION: ${{ inputs.version }}
+      INPUT_MIHOMO_TAG: ${{ inputs.mihomo_tag }}
+      INPUT_ZASHBOARD_TAG: ${{ inputs.zashboard_tag }}
+      PUBLISH_RELEASE: ${{ inputs.publish_release }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify single-source profiles and leak-free config
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+          & ".\scripts\sync_profiles.ps1" -Check -SkipKernelTest
+          if ($LASTEXITCODE -ne 0) { throw "Profile sync/leak verification failed." }
+
+      - name: Build dekisugiwin.exe cleanly from src-cs
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+          $ver = $env:TARGET_VERSION.Trim()
+          if ($ver -notmatch '^[vV]') { $ver = "v$ver" }
+
+          & ".\build_pure_cs.ps1" -Version $ver -OutExe ".\build\dekisugiwin.exe"
+          if (-not (Test-Path ".\build\dekisugiwin.exe")) {
+              throw "Source build did not produce .\build\dekisugiwin.exe."
+          }
+
+      - name: Fetch verified Mihomo & Zashboard, test config, and package dual ZIPs
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+          $ver = $env:TARGET_VERSION.Trim()
+          if ($ver -notmatch '^[vV]') { $ver = "v$ver" }
+
+          $cacheRoot = Join-Path $env:RUNNER_TEMP "upstream_cache"
+          $manifestPath = Join-Path $env:RUNNER_TEMP "pkg_manifest.json"
+          $pkgArgs = @{
+              ExePath         = (Resolve-Path ".\build\dekisugiwin.exe").Path
+              Version         = $ver
+              OutDir          = (Join-Path $PWD "dist")
+              CacheRoot       = $cacheRoot
+              ManifestOutPath = $manifestPath
+          }
+          if ($env:INPUT_MIHOMO_TAG.Trim()) { $pkgArgs["MihomoTag"] = $env:INPUT_MIHOMO_TAG.Trim() }
+          if ($env:INPUT_ZASHBOARD_TAG.Trim()) { $pkgArgs["ZashboardTag"] = $env:INPUT_ZASHBOARD_TAG.Trim() }
+
+          & ".\.github\scripts\Package-Release.ps1" @pkgArgs | Out-Null
+          if (-not (Test-Path $manifestPath)) { throw "Package manifest was not produced." }
+
+      - name: Create or update GitHub Release and upload dual packages
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+          $ver = $env:TARGET_VERSION.Trim()
+          if ($ver -notmatch '^[vV]') { $ver = "v$ver" }
+
+          $mf = (Get-Content (Join-Path $env:RUNNER_TEMP "pkg_manifest.json") -Raw -Encoding UTF8) | ConvertFrom-Json
+          $assets = @(
+              $mf.StandardZip,
+              "$($mf.StandardZip).sha256",
+              $mf.CompatZip,
+              "$($mf.CompatZip).sha256"
+          )
+
+          $changelogNotes = ""
+          if (Test-Path ".\CHANGELOG.md") {
+              $cl = [System.IO.File]::ReadAllText((Resolve-Path ".\CHANGELOG.md").Path, [System.Text.Encoding]::UTF8)
+              $bare = [regex]::Escape($ver.TrimStart('v', 'V'))
+              if ($cl -match "(?ms)^## \[$bare\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)") {
+                  $changelogNotes = $matches[1].Trim()
+              }
+          }
+
+          $summaryLines = @(
+              "---",
+              "",
+              "### Open-Source Build Provenance & Checksums",
+              "",
+              "> ``dekisugiwin.exe`` in both packages below is compiled cleanly from public ``src-cs/`` via this workflow, paired with upstream ``MetaCubeX/mihomo``, ``Zephyruso/zashboard``, and ``MetaCubeX/meta-rules-dat`` verified against official SHA-256 digests and ``clash -t default.yaml``.",
+              "",
+              "| Artifact / Upstream Component | Version / Architecture | SHA-256 |",
+              "| --- | --- | --- |",
+              "| ``dekisugiwin-$ver.zip`` | Standard (x64 AVX2 CPUs, Mihomo ``$($mf.MihomoTag)`` v3) | ``$($mf.StandardZipSha256)`` |",
+              "| ``dekisugiwin-$ver-compatible.zip`` | Compatible (x64 non-AVX2 CPUs, Mihomo ``$($mf.MihomoTag)`` v1) | ``$($mf.CompatZipSha256)`` |",
+              "| ``dekisugiwin.exe`` (Compiled from ``src-cs/``) | ``$ver`` | ``$($mf.ExeSha256)`` |",
+              "| Upstream [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/$($mf.MihomoTag)) | ``$($mf.MihomoTag)`` | Standard ZIP: ``$($mf.MihomoStdZipSha256)``<br>Compatible ZIP: ``$($mf.MihomoCmpZipSha256)`` |",
+              "| Upstream [Zashboard](https://github.com/Zephyruso/zashboard/releases/tag/$($mf.ZashboardTag)) | ``$($mf.ZashboardTag)`` | ``dist.zip``: ``$($mf.ZashboardZipSha256)`` |",
+              "| Upstream [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat/releases/tag/$($mf.GeoDataTag)) | ``$($mf.GeoDataTag)`` | ``geoip.metadb``: ``$($mf.GeoIpSha256)``<br>``GeoSite.dat``: ``$($mf.GeoSiteSha256)`` |"
+          )
+          $bundleSummary = $summaryLines -join "`r`n"
+          $fullNotes = if ($changelogNotes) { "$changelogNotes`r`n`r`n$bundleSummary" } else { $bundleSummary }
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+          [System.IO.File]::WriteAllText($notesFile, $fullNotes, (New-Object System.Text.UTF8Encoding($false)))
+
+          $relExists = $false
+          try {
+              gh release view "$ver" --repo "${{ github.repository }}" --json tagName 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) { $relExists = $true }
+          } catch {}
+
+          if (-not $relExists) {
+              $createArgs = @("release", "create", "$ver") + $assets + @("--repo", "${{ github.repository }}", "--target", "${{ github.sha }}", "--title", "dekisugiwin $ver", "--notes-file", $notesFile)
+              if ($env:PUBLISH_RELEASE -ne "true") {
+                  $createArgs += "--draft"
+                  Write-Host "Creating Draft Release $ver for review..." -ForegroundColor Cyan
+              } else {
+                  Write-Host "Creating and publishing Release $ver..." -ForegroundColor Green
+              }
+              & gh @createArgs
+              if ($LASTEXITCODE -ne 0) { throw "gh release create failed for $ver." }
+          } else {
+              gh release upload "$ver" @assets --repo "${{ github.repository }}" --clobber
+              if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $ver." }
+              $editArgs = @("release", "edit", "$ver", "--repo", "${{ github.repository }}", "--title", "dekisugiwin $ver", "--notes-file", $notesFile)
+              if ($env:PUBLISH_RELEASE -eq "true") {
+                  $editArgs += "--draft=false"
+                  Write-Host "Publishing release $ver publicly..." -ForegroundColor Green
+              } else {
+                  Write-Host "Updated existing Draft/Release $ver." -ForegroundColor Cyan
+              }
+              & gh @editArgs
+              if ($LASTEXITCODE -ne 0) { throw "gh release edit failed for $ver." }
+          }
