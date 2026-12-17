@@ -21,9 +21,30 @@ namespace dekisugiwin.Core
 {
 // Proxy latency testers and subscription provider update coordinator.
 public class ProxyGroupDelayHelper {
+    private static readonly object _selectSeqLock = new object();
+    private static readonly Dictionary<string, int> _groupSelectSeq = new Dictionary<string, int>(StringComparer.Ordinal);
+
+    private static int NextSelectSeq(string groupName) {
+        lock (_selectSeqLock) {
+            int seq;
+            _groupSelectSeq.TryGetValue(groupName, out seq);
+            seq++;
+            _groupSelectSeq[groupName] = seq;
+            return seq;
+        }
+    }
+
+    private static bool IsLatestSelectSeq(string groupName, int seq) {
+        lock (_selectSeqLock) {
+            int cur;
+            return _groupSelectSeq.TryGetValue(groupName, out cur) && cur == seq;
+        }
+    }
+
     public static void SelectNodeOptimistic(string baseUrl, string groupName, string targetNode, string targetIconUrl, ProxyGroupHeaderCard headerCard, Control gridContainer) {
         if (headerCard == null || string.IsNullOrEmpty(groupName) || string.IsNullOrEmpty(targetNode)) return;
         if (headerCard.ActiveNodeName == targetNode) return;
+        int mySeq = NextSelectSeq(groupName);
         string oldNode = headerCard.ActiveNodeName;
         string oldIconUrl = headerCard.ActiveNodeIconUrl;
         // 1. 立即在 UI 线程瞬间更新视觉（0ms 乐观响应，彻底告别 1 秒卡顿）
@@ -61,28 +82,37 @@ public class ProxyGroupDelayHelper {
             } catch {
                 ok = false;
             }
-            if (!ok) {
-                // 若网络异常或内核超时，安全回调 UI 线程回滚状态
-                try {
-                    if (gridContainer != null && gridContainer.IsHandleCreated) {
-                        gridContainer.BeginInvoke((MethodInvoker)delegate {
-                            headerCard.ActiveNodeName = oldNode;
-                            headerCard.ActiveNodeIconUrl = oldIconUrl;
-                            headerCard.Invalidate();
-                            if (gridContainer.Controls != null) {
-                                foreach (Control c in gridContainer.Controls) {
-                                    ProxyNodeCard nc = c as ProxyNodeCard;
-                                    if (nc != null) {
-                                        bool wasActive = (nc.NodeName == oldNode);
-                                        if (nc.IsActive != wasActive) {
-                                            nc.IsActive = wasActive;
+            if (ok) {
+                if (IsLatestSelectSeq(groupName, mySeq)) {
+                    try {
+                        CoreApiHelper.CloseGroupConnections(baseUrl, groupName, targetNode);
+                    } catch {}
+                }
+            } else {
+                // 若网络异常或内核超时，仅当仍是该组最新一次点击时才安全回调 UI 线程回滚状态
+                if (IsLatestSelectSeq(groupName, mySeq)) {
+                    try {
+                        if (gridContainer != null && gridContainer.IsHandleCreated) {
+                            gridContainer.BeginInvoke((MethodInvoker)delegate {
+                                if (!IsLatestSelectSeq(groupName, mySeq)) return;
+                                headerCard.ActiveNodeName = oldNode;
+                                headerCard.ActiveNodeIconUrl = oldIconUrl;
+                                headerCard.Invalidate();
+                                if (gridContainer.Controls != null) {
+                                    foreach (Control c in gridContainer.Controls) {
+                                        ProxyNodeCard nc = c as ProxyNodeCard;
+                                        if (nc != null) {
+                                            bool wasActive = (nc.NodeName == oldNode);
+                                            if (nc.IsActive != wasActive) {
+                                                nc.IsActive = wasActive;
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        });
-                    }
-                } catch {}
+                            });
+                        }
+                    } catch {}
+                }
             }
         });
     }

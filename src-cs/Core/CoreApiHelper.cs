@@ -70,6 +70,62 @@ public class CoreApiHelper {
                 using (var resp = req.GetResponse()) {}
             } catch {}
         }
+        /// <summary>
+        /// Selects connection IDs belonging to the switched proxy group that are not already routed through targetNode.
+        /// </summary>
+        public static List<string> SelectConnectionIdsForGroupSwitch(string connectionsJson, string groupName, string targetNode) {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(connectionsJson) || string.IsNullOrEmpty(groupName)) return result;
+            try {
+                var jss = new System.Web.Script.Serialization.JavaScriptSerializer();
+                jss.MaxJsonLength = int.MaxValue;
+                var root = jss.Deserialize<Dictionary<string, object>>(connectionsJson);
+                if (root == null || !root.ContainsKey("connections")) return result;
+                var conns = root["connections"] as System.Collections.ArrayList;
+                if (conns == null) return result;
+                foreach (object item in conns) {
+                    var conn = item as Dictionary<string, object>;
+                    if (conn == null) continue;
+                    string id = (conn.ContainsKey("id") && conn["id"] != null) ? conn["id"].ToString() : "";
+                    if (string.IsNullOrEmpty(id)) continue;
+                    var chains = conn.ContainsKey("chains") ? conn["chains"] as System.Collections.ArrayList : null;
+                    if (chains == null || chains.Count == 0) continue;
+                    bool hasGroup = false;
+                    bool hasTarget = false;
+                    foreach (object c in chains) {
+                        if (c == null) continue;
+                        string chainName = c.ToString();
+                        if (string.Equals(chainName, groupName, StringComparison.Ordinal)) hasGroup = true;
+                        if (!string.IsNullOrEmpty(targetNode) && string.Equals(chainName, targetNode, StringComparison.Ordinal)) hasTarget = true;
+                    }
+                    if (hasGroup && !hasTarget) result.Add(id);
+                }
+            } catch {}
+            return result;
+        }
+        /// <summary>
+        /// Closes stale connections in the switched proxy group within the specified count and time budget.
+        /// </summary>
+        public static int CloseGroupConnections(string baseUrl, string groupName, string targetNode, int timeoutMs = 1500, int maxCount = 200, int totalBudgetMs = 3000) {
+            string cleanBase = (baseUrl ?? "").TrimEnd('/');
+            if (string.IsNullOrEmpty(cleanBase) || string.IsNullOrEmpty(groupName)) return 0;
+            string json = HttpGet(cleanBase + "/connections", timeoutMs);
+            List<string> ids = SelectConnectionIdsForGroupSwitch(json, groupName, targetNode);
+            if (ids.Count == 0) return 0;
+            Stopwatch sw = Stopwatch.StartNew();
+            int closed = 0;
+            foreach (string id in ids) {
+                if (closed >= maxCount || sw.ElapsedMilliseconds >= totalBudgetMs) break;
+                string delUrl = cleanBase + "/connections/" + Uri.EscapeDataString(id);
+                try {
+                    var req = CreateControllerRequest(delUrl, "DELETE", timeoutMs);
+                    using (var resp = (HttpWebResponse)req.GetResponse()) {
+                        if ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300) closed++;
+                    }
+                } catch {}
+            }
+            return closed;
+        }
         public static bool ReloadConfig(string path, out string errorMsg, string controllerPort = "9090") {
             return ReloadConfig(path, out errorMsg, controllerPort, false);
         }
