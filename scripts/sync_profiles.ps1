@@ -2,7 +2,6 @@
 .SYNOPSIS
     Single-source multi-platform Mihomo profile synchronizer & validator.
     Reads config/default.yaml as the single source of truth and deterministically derives:
-      - config/config.yaml
       - profiles/androidbox4.yaml
       - profiles/routerMC2.yaml
 #>
@@ -208,7 +207,6 @@ function Test-YamlWithKernel {
 
 try {
     $defaultPath = Join-Path $Root "config\default.yaml"
-    $configPath = Join-Path $Root "config\config.yaml"
     $profilesDir = Join-Path $Root "profiles"
     $androidPath = Join-Path $profilesDir "androidbox4.yaml"
     $routerPath = Join-Path $profilesDir "routerMC2.yaml"
@@ -264,7 +262,6 @@ try {
     }
 
     $baseText = Normalize-Lf $rawDefaultText
-    $configExpected = $baseText
     $androidExpected = Derive-AndroidProfile -BaseYaml $baseText -Slots $normalizedSlots
     $routerExpected = Derive-RouterProfile -BaseYaml $baseText -Slots $normalizedSlots
 
@@ -302,7 +299,6 @@ try {
     } else {
         $targets = @(
             @{ Label = "config/default.yaml";        Path = $defaultPath; Expected = $baseText;        WriteTarget = $false },
-            @{ Label = "config/config.yaml";         Path = $configPath;  Expected = $configExpected;  WriteTarget = $true  },
             @{ Label = "profiles/androidbox4.yaml";  Path = $androidPath; Expected = $androidExpected; WriteTarget = $true  },
             @{ Label = "profiles/routerMC2.yaml";    Path = $routerPath;  Expected = $routerExpected;  WriteTarget = $true  }
         )

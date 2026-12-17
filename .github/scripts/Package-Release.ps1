@@ -504,9 +504,8 @@ function New-StagedZipPackage {
         $cfgSrc = Join-Path $Root "config"
         $cfgDst = Join-Path $stage "config"
         $null = New-Item -ItemType Directory -Force -Path $cfgDst
-        foreach ($f in "default.yaml", "config.yaml") {
-            Copy-Item (Join-Path $cfgSrc $f) $cfgDst -Force
-        }
+        Copy-Item (Join-Path $cfgSrc "default.yaml") (Join-Path $cfgDst "default.yaml") -Force
+        Copy-Item (Join-Path $cfgSrc "default.yaml") (Join-Path $cfgDst "config.yaml") -Force
         Copy-Item $geodata.GeoIpPath (Join-Path $cfgDst "geoip.metadb") -Force
         Copy-Item $geodata.GeoSitePath (Join-Path $cfgDst "GeoSite.dat") -Force
         Copy-Item (Join-Path $cfgSrc "rules") (Join-Path $cfgDst "rules") -Recurse -Force
@@ -521,6 +520,7 @@ function New-StagedZipPackage {
         $licSrc = Join-Path $Root "licenses"
         if (-not (Test-Path $licSrc)) { throw "Missing licenses directory: $licSrc" }
         Copy-Item $licSrc (Join-Path $stage "licenses") -Recurse -Force
+        Copy-Item (Join-Path $Root "LICENSE") (Join-Path $stage "licenses\GPL-3.0.txt") -Force
 
         Write-Host "==> Scanning [$VariantLabel] staged text files ($($patterns.Count) rules)..." -ForegroundColor Cyan
         $hits = @()

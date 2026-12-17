@@ -23,6 +23,7 @@
 *.log
 
 # ---- Runtime state & personal data: never commit ----
+/config/config.yaml
 /config/settings.xml
 /config/original.yaml
 /config/original*.yaml

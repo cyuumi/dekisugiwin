@@ -8,8 +8,7 @@
 
 - **唯一手工编辑入口**：[`../config/default.yaml`](../config/default.yaml)
 - **同步与校验脚本**：[`scripts/sync_profiles.ps1`](../scripts/sync_profiles.ps1)（随仓库一并开源维护）
-- 每次调整规则、DNS 策略、分流规则集（`rule-providers`）或策略组后，在项目根目录运行同步脚本，即可从 `config/default.yaml` **确定性派生**并验证全平台配置：
-  - `config/config.yaml`（Windows 桌面版镜像）
+- 每次调整规则、DNS 策略、分流规则集（`rule-providers`）或策略组后，在项目根目录运行同步脚本，即可从 `config/default.yaml` **确定性派生**并验证全平台配置（发行包中的 `config/config.yaml` 由打包流程从 `config/default.yaml` 自动生成）：
   - [`androidbox4.yaml`](androidbox4.yaml)（Android `BoxForKernelSU` 纯 TUN 版）
   - [`routerMC2.yaml`](routerMC2.yaml)（`ASUS TUF-BE3600 + MerlinClash2` 版）
 - 校验是否与单源一致并跑完防泄漏扫描与 `clash -t` 内核检测：
@@ -55,7 +54,7 @@
 
 1. **内核与规则集准备**：
    - 在 MerlinClash2 中必须选用 **Mihomo (Meta)** 内核（旧版 Clash 内核无法解析 `.mrs` 格式）。
-   - `config/rules/` 中被本配置引用的 38 个 `.mrs` 规则集总体积仅约 **`0.61 MB`**（全部 43 个 `.mrs` 文件共约 `0.62 MB`），可直接随配置同步放入规则目录，对路由器 `/jffs` 空间极其友好。
+   - `config/rules/` 中全部 38 个 `.mrs` 规则集总体积仅约 **`0.61 MB`**，可直接随配置同步放入规则目录，对路由器 `/jffs` 空间极其友好。
 2. **代理模式与 `tun:` 保留**：
    - 模板完整保留了与 [`config/default.yaml`](../config/default.yaml) 一致的 `tun:` 配置段（默认 `enable: false`、`stack: gvisor`），在 MerlinClash2 中启用透明代理模式（推荐 `Tproxy TCP & UDP` 或 `Redir TCP & Tproxy UDP`）时保持关闭即可，亦可按 MC2 实际插件模式灵活配合。
 3. **端口、`external-ui` 与控制面板对齐**：

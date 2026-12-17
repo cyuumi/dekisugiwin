@@ -48,7 +48,7 @@
   - **Integrated Zashboard WebUI**: One click opens the bundled **zashboard** console (`http://127.0.0.1:9090/ui/`) whenever deep rule or connection inspection is needed.
 
 - **🌐 Tuned Routing Engine (`config/`) & `mihomo -t` Verification**
-  - **Enhanced Mode (`config/default.yaml` / `config/config.yaml`)**:
+  - **Enhanced Mode (`config/default.yaml`)** *(initialized as `config/config.yaml` in release bundles)*:
     - Aggregates up to **3 parallel subscriptions** (`1.Main` / `2.Back` / `3.Extra`) with provider prefixes and automatic info-node filtering.
     - **Anti-Leak DNS & Sniffing**: Carefully tuned `Fake-IP` (`198.18.0.0/16`), `nameserver-policy`, captive-portal & DDNS bypasses, HTTP/TLS/QUIC sniffer, and `gvisor` Meta TUN.
     - **High-Speed `.mrs` Rulesets**: Fine-grained routing covering AI services (Gemini/OpenAI/etc.), GitHub, Steam, Discord, Netflix/YouTube/Spotify, Telegram, domestic direct routes, WebRTC leak prevention, AdBlock, and UDP 443 stability rules.
@@ -120,7 +120,7 @@ This produces `build\dekisugiwin.exe` cleanly from [`src-cs/`](src-cs/). Note th
   - **无缝联动 Zashboard WebUI**：需要深度查看连接详情、实时流量或规则命中情况时，点击左侧 WebUI 一键直达内置 **zashboard** 控制台。
 
 - **⚙️ 精调分流规则引擎 & 原生模式 `mihomo -t` 校验**
-  - **增强模式（[`config/default.yaml`](config/default.yaml) / [`config/config.yaml`](config/config.yaml)）**：
+  - **增强模式（[`config/default.yaml`](config/default.yaml)）** *（发行包自动派生初始 `config/config.yaml`）*：
     - 支持最多 **3 路订阅并行聚合**（`1.Main` / `2.Back` / `3.Extra`），自动添加来源前缀并正则过滤无效信息节点（到期/剩余流量提示不进测速与节点组）。
     - **防 DNS 泄露架构**：内置 `Fake-IP`（`198.18.0.0/16`）、精细化 `nameserver-policy` 分流解析、Captive Portal 与 DDNS 直连闭环绕过、HTTP/TLS/QUIC 嗅探及 Meta TUN (`gvisor`)。
     - **全套 `.mrs` 二进制规则集**：精准覆盖 AI 服务（Gemini / OpenAI 等）、GitHub、Steam、Discord、Netflix / YouTube / Spotify、Telegram、国内常用应用、广告拦截、WebRTC 泄露阻断及 UDP 443 稳定性优化。

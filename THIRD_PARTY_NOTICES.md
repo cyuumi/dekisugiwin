@@ -19,7 +19,7 @@ and `licenses/`—are identical):
 <!-- MIHOMO_KERNEL_TABLE_END -->
 
 - **Source Repository**: <https://github.com/MetaCubeX/mihomo>
-- **License Text**: Full GNU General Public License v3.0 text is bundled in [`licenses/GPL-3.0.txt`](licenses/GPL-3.0.txt).
+- **License Text**: Full GNU General Public License v3.0 text is in [`LICENSE`](LICENSE) (and bundled as `licenses/GPL-3.0.txt` in every release package).
 
 dekisugiwin starts this core as a separate child process and communicates with it strictly through
 its documented REST API; it does not statically or dynamically link against mihomo.

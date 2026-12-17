@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 修复 [`NodesView.Providers.cs`](src-cs/UI/Views/NodesView.Providers.cs) 中 `SyncProxyGroupsCardDelays` 与 `SyncProxyProvidersCards` 仅对比节点总数而不比对节点名称/顺序的问题（改用 `AreStringListsEqualOrdinal` 逐项校验策略组顺序、组内成员及已渲染 `ProxyNodeCard` 名称，并在订阅节点更新后同步校验 `ExtractProviderNodeNames`）。
   - 在 [`ProxyHelpers.cs`](src-cs/Core/ProxyHelpers.cs) 的组测速与单节点测速中改以权威 `proxies[groupName]["all"]` 为基准校验卡片是否过期（确保包含订阅 `use:` 节点的策略组零误报），过期时自动通过防抖回调触发 `RefreshData()` 无感重绘；并在 [`FormMain.cs`](src-cs/UI/FormMain.cs) 前台唤醒时若停留在节点页则自动刷新状态。
 - **myQNAPcloud DDNS 直连解析兜底闭环**：
-  - 将 `+.myqnapcloud.com`、`+.myqnapcloud.io` 同步加入 [`config/default.yaml`](config/default.yaml)（并全端派生至 [`config/config.yaml`](config/config.yaml) 及 [`profiles/`](profiles/)）的 `dns.nameserver-policy` 国内直连解析规则中，与现有的 `fake-ip-filter` 及前置 `🌐 Direct` 规则构成完整闭环，确保路由下级 NAS 在代理全断或异常时 DDNS 仍可直连解析并准确上报宽带公网 IP（同时保留 `qnap.com` 走代理下载）。
+  - 将 `+.myqnapcloud.com`、`+.myqnapcloud.io` 同步加入 [`config/default.yaml`](config/default.yaml)（并全端派生至 `config/config.yaml` 及 [`profiles/`](profiles/)）的 `dns.nameserver-policy` 国内直连解析规则中，与现有的 `fake-ip-filter` 及前置 `🌐 Direct` 规则构成完整闭环，确保路由下级 NAS 在代理全断或异常时 DDNS 仍可直连解析并准确上报宽带公网 IP（同时保留 `qnap.com` 走代理下载）。
 
 ### Changed & Optimized / 配置精简与去重
 - **国内策略组精简与缓存冲突修复**：
