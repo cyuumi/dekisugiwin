@@ -1754,19 +1754,94 @@ namespace dekisugiwin.Core
         });
     }
 
+    public static string SetProviderAdditionalPrefix(string content, string providerName, string newPrefix) {
+        if (string.IsNullOrEmpty(content) || string.IsNullOrEmpty(providerName)) return content;
+        string nl = content.Contains("\r\n") ? "\r\n" : "\n";
+        string esc = Regex.Escape(providerName);
+        string escapedPrefix = (newPrefix ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+        string providerPattern = @"(?m)^([ \t]*)" + esc + @":[^\r\n]*(?:\r?\n\1[ \t]+[^\r\n]*)*";
+        return Regex.Replace(content, providerPattern, delegate(Match match) {
+            string block = match.Value;
+            string prefixLinePattern = @"(?m)^([ \t]+additional-prefix:[ \t]*)(?:""[^""\r\n]*""|'[^'\r\n]*'|[^ \t\r\n#]+)?([^\r\n]*)(?=\r?$)";
+            if (Regex.IsMatch(block, prefixLinePattern)) {
+                return Regex.Replace(block, prefixLinePattern, delegate(Match m) {
+                    string keyPart = m.Groups[1].Value;
+                    if (!keyPart.EndsWith(" ") && !keyPart.EndsWith("\t")) keyPart += " ";
+                    string suffix = m.Groups[2].Value;
+                    if (!string.IsNullOrEmpty(suffix) && !suffix.StartsWith(" ") && !suffix.StartsWith("\t")) suffix = " " + suffix;
+                    return keyPart + "\"" + escapedPrefix + "\"" + suffix;
+                });
+            }
+            if (string.IsNullOrEmpty(escapedPrefix)) {
+                return block;
+            }
+            string overrideLinePattern = @"(?m)^([ \t]+)override:[ \t]*([^\r\n]*)(?=\r?$)";
+            Match ovMatch = Regex.Match(block, overrideLinePattern);
+            if (ovMatch.Success) {
+                string ovRest = ovMatch.Groups[2].Value.Trim();
+                if (string.IsNullOrEmpty(ovRest) || ovRest.StartsWith("#")) {
+                    string ovIndent = ovMatch.Groups[1].Value;
+                    return new Regex(overrideLinePattern).Replace(block, ovMatch.Value + nl + ovIndent + "  additional-prefix: \"" + escapedPrefix + "\"", 1);
+                }
+            }
+            string indent = "    ";
+            Match indM = Regex.Match(block, @"(?m)\r?\n([ \t]+)\S");
+            if (indM.Success) indent = indM.Groups[1].Value;
+            return block + nl + indent + "override:" + nl + indent + "  additional-prefix: \"" + escapedPrefix + "\"";
+        });
+    }
+
     public static string SetSubscriptionSlotState(string content, string providerName, string prefix, string url) {
-        content = SetProviderUrl(content, providerName, url);
+        string cleanUrl = (url ?? "").Trim();
+        return SetSubscriptionSlotState(content, providerName, prefix, cleanUrl, !string.IsNullOrEmpty(cleanUrl));
+    }
+
+    public static string SetSubscriptionSlotState(string content, string providerName, string prefix, string url, bool showGroupLabels) {
+        string cleanUrl = (url ?? "").Trim();
+        content = SetProviderUrl(content, providerName, cleanUrl);
+        string nl = content.Contains("\r\n") ? "\r\n" : "\n";
         string pEsc = Regex.Escape(providerName);
         string prefEsc = Regex.Escape(prefix);
-        if (string.IsNullOrEmpty(url)) {
-            content = Regex.Replace(content, @"(?m)(^[ \t]*- name: " + prefEsc + @".*?\r?\n)(?!^[ \t]*hidden: true)", "${1}    hidden: true\r\n");
-            content = Regex.Replace(content, @"(?m)(^[ \t]*" + pEsc + @":\r?\n)(?!^[ \t]*hidden: true)", "${1}    hidden: true\r\n");
+
+        // Provider entry visibility depends on whether this slot has a URL.
+        if (string.IsNullOrEmpty(cleanUrl)) {
+            content = Regex.Replace(content, @"(?m)(^[ \t]*" + pEsc + @":[ \t]*\r?\n)(?!^[ \t]*hidden: true)", "${1}    hidden: true" + nl);
+        } else {
+            content = Regex.Replace(content, @"(?m)(^[ \t]*" + pEsc + @":[ \t]*\r?\n)^[ \t]*hidden: true\r?\n", "${1}");
+        }
+
+        // Per-provider region groups and Main Proxy references are only shown when showGroupLabels is true.
+        if (!showGroupLabels) {
+            content = Regex.Replace(content, @"(?m)(^[ \t]*- name: " + prefEsc + @".*?\r?\n)(?!^[ \t]*hidden: true)", "${1}    hidden: true" + nl);
             content = Regex.Replace(content, @"(?m)(^[ \t]*)(?:# *)?- (" + prefEsc + @"[^\r\n]*(?:\r?\n|$))", "${1}# - ${2}");
         } else {
             content = Regex.Replace(content, @"(?m)(^[ \t]*- name: " + prefEsc + @".*?\r?\n)^[ \t]*hidden: true\r?\n", "${1}");
-            content = Regex.Replace(content, @"(?m)(^[ \t]*" + pEsc + @":\r?\n)^[ \t]*hidden: true\r?\n", "${1}");
             content = Regex.Replace(content, @"(?m)(^[ \t]*)# *- (" + prefEsc + @"[^\r\n]*(?:\r?\n|$))", "${1}- ${2}");
         }
+        return content;
+    }
+
+    /// <summary>
+    /// Applies all three enhanced-mode subscription slots together.
+    /// Per-provider groups (Main-/Back-/Extra-) and node prefixes (Main:/Back:/Extra:)
+    /// stay hidden when only 0 or 1 subscription is configured, and are shown when 2 or 3 are configured.
+    /// </summary>
+    public static string ApplySubscriptionSlotsState(string content, string url1, string url2, string url3) {
+        string u1 = (url1 ?? "").Trim();
+        string u2 = (url2 ?? "").Trim();
+        string u3 = (url3 ?? "").Trim();
+        int activeCount = (string.IsNullOrEmpty(u1) ? 0 : 1)
+                        + (string.IsNullOrEmpty(u2) ? 0 : 1)
+                        + (string.IsNullOrEmpty(u3) ? 0 : 1);
+        bool showMultiSubLabels = (activeCount >= 2);
+
+        content = SetSubscriptionSlotState(content, "1.Main", "Main-", u1, showMultiSubLabels && !string.IsNullOrEmpty(u1));
+        content = SetSubscriptionSlotState(content, "2.Back", "Back-", u2, showMultiSubLabels && !string.IsNullOrEmpty(u2));
+        content = SetSubscriptionSlotState(content, "3.Extra", "Extra-", u3, showMultiSubLabels && !string.IsNullOrEmpty(u3));
+
+        content = SetProviderAdditionalPrefix(content, "1.Main", showMultiSubLabels ? "Main: " : "");
+        content = SetProviderAdditionalPrefix(content, "2.Back", showMultiSubLabels ? "Back: " : "");
+        content = SetProviderAdditionalPrefix(content, "3.Extra", showMultiSubLabels ? "Extra: " : "");
         return content;
     }
 
@@ -1848,9 +1923,7 @@ namespace dekisugiwin.Core
         try {
             if (!File.Exists(ConfigPath)) return false;
             string content = File.ReadAllText(ConfigPath, Encoding.UTF8);
-            content = SetSubscriptionSlotState(content, "1.Main", "Main-", url1 ?? "");
-            content = SetSubscriptionSlotState(content, "2.Back", "Back-", url2 ?? "");
-            content = SetSubscriptionSlotState(content, "3.Extra", "Extra-", url3 ?? "");
+            content = ApplySubscriptionSlotsState(content, url1, url2, url3);
             File.WriteAllText(ConfigPath, content, new UTF8Encoding(false));
 
             if (IsCoreRunning() && GetRunMode() != "native") {

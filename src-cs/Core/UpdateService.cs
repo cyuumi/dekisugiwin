@@ -887,9 +887,7 @@ namespace dekisugiwin.Core
                 try
                 {
                     string newContent = File.ReadAllText(tplPath, Encoding.UTF8);
-                    newContent = CoreLifecycleEngine.SetSubscriptionSlotState(newContent, "1.Main", "Main-", savedUrls[0]);
-                    newContent = CoreLifecycleEngine.SetSubscriptionSlotState(newContent, "2.Back", "Back-", savedUrls[1]);
-                    newContent = CoreLifecycleEngine.SetSubscriptionSlotState(newContent, "3.Extra", "Extra-", savedUrls[2]);
+                    newContent = CoreLifecycleEngine.ApplySubscriptionSlotsState(newContent, savedUrls[0], savedUrls[1], savedUrls[2]);
                     newContent = CoreLifecycleEngine.UpdateYamlTunEnable(newContent, savedTun, CoreLifecycleEngine.SettingsPath);
                     if (!string.IsNullOrEmpty(savedSecret))
                     {
