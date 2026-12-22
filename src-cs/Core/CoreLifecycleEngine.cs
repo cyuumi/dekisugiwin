@@ -1043,12 +1043,25 @@ namespace dekisugiwin.Core
             || IsOverridePartEnabled("rules");
     }
 
+    public static void GetCustomNodesSummary(out int totalCount, out int relayCount) {
+        totalCount = 0;
+        relayCount = 0;
+        try {
+            string nodesYaml = ReadOverridePartText("nodes");
+            List<CustomNodeEntry> list = CustomNodeParser.ParseNodesYamlFile(nodesYaml);
+            totalCount = list.Count;
+            for (int i = 0; i < list.Count; i++) {
+                if (list[i].UseChainRelay) relayCount++;
+            }
+        } catch {}
+    }
+
     public static bool HasActiveOverrides() {
         try {
             bool isNative = string.Equals(GetRunMode(), "native", StringComparison.OrdinalIgnoreCase);
             return isNative
                 ? HasOverridePart("ports")
-                : (HasOverridePart("ports") || HasAnyBlockOverrides());
+                : (HasOverridePart("ports") || HasAnyBlockOverrides() || HasOverridePart("nodes"));
         } catch {
             return false;
         }
@@ -1109,6 +1122,7 @@ namespace dekisugiwin.Core
         string snifferYaml,
         string hostsYaml,
         string rulesYaml,
+        string nodesYaml,
         out string mergedYaml,
         out string error,
         out bool hasEffectiveForBase)
@@ -1127,19 +1141,21 @@ namespace dekisugiwin.Core
             string effSniffer = isNative ? "" : snifferYaml;
             string effHosts = isNative ? "" : hostsYaml;
             string effRules = isNative ? "" : rulesYaml;
+            string effNodes = isNative ? "" : nodesYaml;
 
             hasEffectiveForBase = YamlMergeEngine.HasEffectiveOverrideContent(portsYaml)
                 || YamlMergeEngine.HasEffectiveOverrideContent(effDns)
                 || YamlMergeEngine.HasEffectiveOverrideContent(effSniffer)
                 || YamlMergeEngine.HasEffectiveOverrideContent(effHosts)
-                || YamlMergeEngine.HasEffectiveOverrideContent(effRules);
+                || YamlMergeEngine.HasEffectiveOverrideContent(effRules)
+                || YamlMergeEngine.HasEffectiveOverrideContent(effNodes);
 
             if (!hasEffectiveForBase) {
                 mergedYaml = YamlMergeEngine.StripBom(baseRaw);
                 return true;
             }
 
-            mergedYaml = YamlMergeEngine.AssembleRuntimeYaml(baseRaw, portsYaml, effDns, effSniffer, effHosts, effRules);
+            mergedYaml = YamlMergeEngine.AssembleRuntimeYaml(baseRaw, portsYaml, effDns, effSniffer, effHosts, effRules, effNodes);
             return true;
         } catch (YamlParseException yex) {
             error = "覆写配置语法错误：\nOverride YAML syntax error:\n" + yex.Message;
@@ -1159,10 +1175,11 @@ namespace dekisugiwin.Core
             string snifferYaml = ReadActiveOverridePartText("sniffer");
             string hostsYaml = ReadActiveOverridePartText("hosts");
             string rulesYaml = ReadActiveOverridePartText("rules");
+            string nodesYaml = ReadOverridePartText("nodes");
 
             string mergedYaml;
             bool hasEff;
-            if (!BuildRuntimeFromParts(baseCfgPath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, out mergedYaml, out error, out hasEff)) {
+            if (!BuildRuntimeFromParts(baseCfgPath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, nodesYaml, out mergedYaml, out error, out hasEff)) {
                 return false;
             }
             if (!hasEff) return true;
@@ -1192,6 +1209,7 @@ namespace dekisugiwin.Core
             string snifferYaml = ReadActiveOverridePartText("sniffer");
             string hostsYaml = ReadActiveOverridePartText("hosts");
             string rulesYaml = ReadActiveOverridePartText("rules");
+            string nodesYaml = ReadOverridePartText("nodes");
 
             for (int i = 0; i < partNamesToUpdate.Length; i++) {
                 string part = (partNamesToUpdate[i] ?? "").Trim().ToLowerInvariant();
@@ -1202,6 +1220,7 @@ namespace dekisugiwin.Core
                 else if (part == "sniffer") snifferYaml = val;
                 else if (part == "hosts") hostsYaml = val;
                 else if (part == "rules") rulesYaml = val;
+                else if (part == "nodes") nodesYaml = val;
             }
 
             string basePath = GetActiveBaseConfigPath();
@@ -1222,7 +1241,7 @@ namespace dekisugiwin.Core
             string mergedYaml = "";
             bool hasEffectiveForActive = false;
             if (File.Exists(basePath)) {
-                if (!BuildRuntimeFromParts(basePath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, out mergedYaml, out errorSummary, out hasEffectiveForActive)) {
+                if (!BuildRuntimeFromParts(basePath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, nodesYaml, out mergedYaml, out errorSummary, out hasEffectiveForActive)) {
                     return false;
                 }
                 if (hasEffectiveForActive) {
@@ -1360,6 +1379,7 @@ namespace dekisugiwin.Core
             string snifferYaml = (part == "sniffer") ? (enabled ? ReadOverridePartText("sniffer") : "") : ReadActiveOverridePartText("sniffer");
             string hostsYaml = (part == "hosts") ? (enabled ? ReadOverridePartText("hosts") : "") : ReadActiveOverridePartText("hosts");
             string rulesYaml = (part == "rules") ? (enabled ? ReadOverridePartText("rules") : "") : ReadActiveOverridePartText("rules");
+            string nodesYaml = ReadOverridePartText("nodes");
 
             string basePath = GetActiveBaseConfigPath();
             if (!File.Exists(basePath) && string.Equals(basePath, NativeConfigPath, StringComparison.OrdinalIgnoreCase) && File.Exists(ConfigPath)) {
@@ -1379,7 +1399,7 @@ namespace dekisugiwin.Core
             string mergedYaml = "";
             bool hasEffectiveForActive = false;
             if (File.Exists(basePath)) {
-                if (!BuildRuntimeFromParts(basePath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, out mergedYaml, out errorSummary, out hasEffectiveForActive)) {
+                if (!BuildRuntimeFromParts(basePath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, nodesYaml, out mergedYaml, out errorSummary, out hasEffectiveForActive)) {
                     return false;
                 }
                 if (hasEffectiveForActive) {

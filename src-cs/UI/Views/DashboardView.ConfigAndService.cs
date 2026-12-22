@@ -173,6 +173,7 @@ namespace dekisugiwin.UI.Views
         {
             SyncSubscriptionUrlsFromDisk(forceOverwrite);
             SyncNativeSettingsFromDisk(forceOverwrite);
+            RefreshCustomNodesBadge();
         }
 
         public void InvalidatePortCache()

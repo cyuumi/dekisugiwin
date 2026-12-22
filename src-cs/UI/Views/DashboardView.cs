@@ -30,6 +30,143 @@ namespace dekisugiwin.UI.Views
         public DualLabel Lbl1, Lbl2, Lbl3;
         public ModernTextBox TxtUrl1, TxtUrl2, TxtUrl3;
         public CrispyButton BtnSaveCustom, BtnRestoreCustom;
+        private CustomNodesPillButton _btnCustomNodes;
+
+        private sealed class CustomNodesPillButton : Control
+        {
+            private int _nodeCount = 0;
+            private bool _hover = false;
+            private bool _pressed = false;
+            private Font _fontText;
+            private Font _fontBadge;
+
+            public int NodeCount
+            {
+                get { return _nodeCount; }
+                set { if (_nodeCount != value) { _nodeCount = value; this.Invalidate(); } }
+            }
+
+            public CustomNodesPillButton()
+            {
+                this.SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.ResizeRedraw,
+                    true);
+                this.UpdateStyles();
+                this.Cursor = Cursors.Hand;
+                this.TabStop = false;
+                this.Size = new Size(158, 30);
+                _fontText = DpiFont.Get("Microsoft YaHei UI", 7.5f, FontStyle.Bold);
+                _fontBadge = DpiFont.Get("Microsoft YaHei UI", 7.0f, FontStyle.Bold);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    if (_fontText != null) { try { _fontText.Dispose(); } catch { } _fontText = null; }
+                    if (_fontBadge != null) { try { _fontBadge.Dispose(); } catch { } _fontBadge = null; }
+                }
+                base.Dispose(disposing);
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { _hover = true; this.Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; this.Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnMouseDown(MouseEventArgs e) { if (this.Enabled) { _pressed = true; this.Invalidate(); } base.OnMouseDown(e); }
+            protected override void OnMouseUp(MouseEventArgs e) { _pressed = false; this.Invalidate(); base.OnMouseUp(e); }
+
+            private static System.Drawing.Drawing2D.GraphicsPath MakeRounded(RectangleF r, float radius)
+            {
+                var path = new System.Drawing.Drawing2D.GraphicsPath();
+                float d = radius * 2f;
+                if (d > r.Width) d = r.Width;
+                if (d > r.Height) d = r.Height;
+                path.AddArc(r.X, r.Y, d, d, 180, 90);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                path.CloseFigure();
+                return path;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                Color parentBg = (this.Parent != null) ? this.Parent.BackColor : Theme.ColorPanelBg;
+                g.Clear(parentBg);
+
+                bool enabled = this.Enabled;
+                float offset = 2.0f;
+                float bodyW = Math.Max(4f, (float)this.Width - 1f - offset);
+                float bodyH = Math.Max(4f, (float)this.Height - 1f - offset);
+                float radius = 7f;
+                Color shadowCol = enabled ? Color.FromArgb(32, 28, 48) : Color.FromArgb(60, 32, 28, 48);
+                Color borderCol = enabled ? Color.FromArgb(32, 28, 48) : Color.FromArgb(160, 165, 175);
+                Color bg = !enabled ? Color.FromArgb(209, 213, 219) : (_hover ? Theme.ColorStartHover : Theme.ColorStart);
+                Color fg = enabled ? Color.White : Color.FromArgb(156, 163, 175);
+
+                if (!_pressed || !enabled)
+                {
+                    RectangleF sRect = new RectangleF(offset, offset, bodyW, bodyH);
+                    using (var sPath = MakeRounded(sRect, radius))
+                    using (var sBrush = new SolidBrush(shadowCol))
+                    {
+                        g.FillPath(sBrush, sPath);
+                    }
+                }
+
+                float curX = (_pressed && enabled) ? offset : 0f;
+                float curY = (_pressed && enabled) ? offset : 0f;
+                RectangleF bodyRect = new RectangleF(curX, curY, bodyW, bodyH);
+                using (var path = MakeRounded(bodyRect, radius))
+                using (var brush = new SolidBrush(bg))
+                using (var pen = new Pen(borderCol, 1.2f))
+                {
+                    g.FillPath(brush, path);
+                    g.DrawPath(pen, path);
+                }
+
+                bool hasBadge = (_nodeCount > 0);
+                int badgeW = hasBadge ? Math.Max(18, (_nodeCount.ToString().Length * 7) + 8) : 0;
+                int rightPad = hasBadge ? (badgeW + 10) : 6;
+                Rectangle textRect = new Rectangle(
+                    (int)Math.Round(bodyRect.X) + 6,
+                    (int)Math.Round(bodyRect.Y),
+                    Math.Max(20, (int)Math.Round(bodyRect.Width) - 6 - rightPad),
+                    (int)Math.Round(bodyRect.Height));
+
+                TextRenderer.DrawText(
+                    g,
+                    "🔗 自定义 / Custom",
+                    _fontText,
+                    textRect,
+                    fg,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+
+                if (hasBadge)
+                {
+                    float bh = 16f;
+                    float bx = bodyRect.Right - 6f - badgeW;
+                    float by = bodyRect.Y + (bodyRect.Height - bh) / 2f;
+                    RectangleF bRect = new RectangleF(bx, by, badgeW, bh);
+                    using (var bPath = MakeRounded(bRect, bh / 2f))
+                    using (var bBrush = new SolidBrush(enabled ? Color.White : Color.FromArgb(235, 237, 240)))
+                    {
+                        g.FillPath(bBrush, bPath);
+                    }
+                    TextRenderer.DrawText(
+                        g,
+                        _nodeCount.ToString(),
+                        _fontBadge,
+                        Rectangle.Round(bRect),
+                        enabled ? Theme.ColorStart : Color.FromArgb(156, 163, 175),
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                }
+            }
+        }
 
         public RoundedPanel PnlNativeOuter;
         public DualLabel LblNatUrl;
@@ -308,7 +445,13 @@ namespace dekisugiwin.UI.Views
             };
             this.Controls.Add(PnlCustomOuter);
 
-            Lbl1 = new DualLabel { Text = "主要地址:\nMain URL:", Location = new Point(16, 38), AutoSize = false, Size = new Size(324, 30) };
+            Lbl1 = new DualLabel { Text = "主要地址:\nMain URL:", Location = new Point(16, 38), AutoSize = false, Size = new Size(160, 30) };
+            _btnCustomNodes = new CustomNodesPillButton
+            {
+                Location = new Point(182, 33),
+                Size = new Size(158, 30)
+            };
+            _btnCustomNodes.Click += (s, e) => OpenCustomNodesDialog();
             TxtUrl1 = new ModernTextBox { Location = new Point(16, 72), Size = new Size(324, 26), BackColor = Theme.ColorInputBg, BorderColor = Theme.ColorInputBorder, FocusBorderColor = Theme.ColorInputFocusBorder };
             SetCueBanner(TxtUrl1, PlaceholderMainUrl);
 
@@ -321,6 +464,7 @@ namespace dekisugiwin.UI.Views
             SetCueBanner(TxtUrl3, PlaceholderExtraUrl);
 
             PnlCustomOuter.Controls.Add(Lbl1);
+            PnlCustomOuter.Controls.Add(_btnCustomNodes);
             PnlCustomOuter.Controls.Add(TxtUrl1);
             PnlCustomOuter.Controls.Add(Lbl2);
             PnlCustomOuter.Controls.Add(TxtUrl2);
@@ -479,11 +623,37 @@ namespace dekisugiwin.UI.Views
             panel.Invalidate();
         }
 
+        public void RefreshCustomNodesBadge()
+        {
+            if (_btnCustomNodes == null) return;
+            int total, relay;
+            CoreLifecycleEngine.GetCustomNodesSummary(out total, out relay);
+            _btnCustomNodes.NodeCount = total;
+            bool isNative = string.Equals(ConfigManager.GetRunMode(), "native", StringComparison.OrdinalIgnoreCase);
+            _btnCustomNodes.Enabled = !isNative;
+            _btnCustomNodes.Invalidate();
+        }
+
+        private void OpenCustomNodesDialog()
+        {
+            if (_isActionProcessing) return;
+            if (string.Equals(ConfigManager.GetRunMode(), "native", StringComparison.OrdinalIgnoreCase)) return;
+            bool saved = CustomNodesDialog.Show(this.FindForm());
+            if (saved)
+            {
+                RefreshCustomNodesBadge();
+                try { ProxyPreloadHelper.ResetAllCache(); } catch { }
+                if (ServiceStateChanged != null) ServiceStateChanged(this, EventArgs.Empty);
+                FloatingToastControl.ShowToast(this.FindForm(), "自定义与链式节点 / Custom Nodes", "节点已保存并生效 / Applied", "success", new Point(456, 44));
+            }
+        }
+
         public void UpdatePanelStates()
         {
             // 无论当前处于增强模式还是原生模式，两个设置面板始终保持可用，避免先切换后配置的死锁
             SetPanelState(PnlCustomOuter, true);
             SetPanelState(PnlNativeOuter, true);
+            RefreshCustomNodesBadge();
         }
 
         private void InvokeToggleSwitchAction(Action action, Action syncAction, int cooldownMs)

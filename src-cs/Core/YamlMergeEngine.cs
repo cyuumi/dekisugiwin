@@ -1100,6 +1100,11 @@ namespace dekisugiwin.Core
             return sb.ToString();
         }
 
+        public static string SerializeNodeAsBlockYaml(YamlNode node, string newline = "\n")
+        {
+            return SerializeNode(node, newline);
+        }
+
         public static string SerializeEntry(string key, bool keyWasQuoted, YamlQuoteStyle keyQuoteStyle, YamlNode value, string newline = "\n")
         {
             var sb = new StringBuilder();
@@ -1499,6 +1504,44 @@ namespace dekisugiwin.Core
                 return;
             }
 
+            if (part == "nodes")
+            {
+                for (int i = 0; i < map.Entries.Count; i++)
+                {
+                    YamlMapEntry e = map.Entries[i];
+                    string baseKey;
+                    OverrideOp op;
+                    ParseKeyModifier(e.Key, e.KeyWasQuoted, out baseKey, out op);
+                    if (e.KeyWasQuoted || !string.Equals(baseKey, "proxies", StringComparison.Ordinal))
+                    {
+                        throw new YamlParseException(
+                            1,
+                            "nodes.yaml 仅允许包含 'proxies:' 节点列表。\n" +
+                            "Only 'proxies:' sequence is allowed in nodes.yaml.");
+                    }
+                    var seq = e.Value as YamlSeqNode;
+                    if (seq == null)
+                    {
+                        throw new YamlParseException(1, "'proxies:' must be a YAML sequence.");
+                    }
+                    for (int j = 0; j < seq.Items.Count; j++)
+                    {
+                        var nodeMap = seq.Items[j] as YamlMapNode;
+                        if (nodeMap == null)
+                        {
+                            throw new YamlParseException(1, "Each item in 'proxies:' must be a YAML mapping.");
+                        }
+                        var nSc = nodeMap.GetValue("name") as YamlScalarNode;
+                        var tSc = nodeMap.GetValue("type") as YamlScalarNode;
+                        if (nSc == null || string.IsNullOrWhiteSpace(nSc.Value) || tSc == null || string.IsNullOrWhiteSpace(tSc.Value))
+                        {
+                            throw new YamlParseException(1, "Every custom node must define non-empty 'name' and 'type'.");
+                        }
+                    }
+                }
+                return;
+            }
+
             throw new ArgumentException("Unknown override part: " + partName, "partName");
         }
 
@@ -1520,6 +1563,289 @@ namespace dekisugiwin.Core
             return string.Join(nl, lines) + nl;
         }
 
+        private static string GetMapScalarValue(YamlMapNode map, string key)
+        {
+            if (map == null) return "";
+            var sc = map.GetValue(key) as YamlScalarNode;
+            if (sc == null || sc.IsExplicitNull) return "";
+            return (sc.Value ?? "").Trim();
+        }
+
+        private static string FormatSequenceItemName(string name)
+        {
+            var sc = new YamlScalarNode(name ?? "", YamlQuoteStyle.None, false);
+            return FormatScalar(sc);
+        }
+
+        private static string InjectNodesIntoProxyGroupsAnchorBlock(string rawBlock, List<string> nodeNames, string nl)
+        {
+            if (string.IsNullOrEmpty(rawBlock) || nodeNames == null || nodeNames.Count == 0) return rawBlock;
+            string normalized = NormalizeToLf(rawBlock);
+            bool trailingNl = normalized.EndsWith("\n", StringComparison.Ordinal);
+            if (trailingNl) normalized = normalized.Substring(0, normalized.Length - 1);
+            var lines = new List<string>(normalized.Split('\n'));
+
+            int proxiesLineIdx = -1;
+            int proxiesIndent = -1;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string trimmed = lines[i].TrimStart(' ');
+                int indent = lines[i].Length - trimmed.Length;
+                if (trimmed.StartsWith("proxies:", StringComparison.Ordinal) && indent > 0)
+                {
+                    proxiesLineIdx = i;
+                    proxiesIndent = indent;
+                    break;
+                }
+            }
+            if (proxiesLineIdx < 0) return rawBlock;
+
+            int listEnd = proxiesLineIdx + 1;
+            int itemIndent = proxiesIndent + 2;
+            var existingItems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int insertIdx = -1;
+
+            for (int i = proxiesLineIdx + 1; i < lines.Count; i++)
+            {
+                string raw = lines[i];
+                if (IsBlankOrCommentLine(raw))
+                {
+                    listEnd = i + 1;
+                    continue;
+                }
+                int indent = CountLeadingSpaces(raw);
+                string trimmed = raw.Substring(indent).Trim();
+                if (indent <= proxiesIndent) break;
+                if (trimmed.StartsWith("- ", StringComparison.Ordinal))
+                {
+                    itemIndent = indent;
+                    string itemName = trimmed.Substring(2).Trim().Trim('"', '\'');
+                    existingItems.Add(itemName);
+                    if (string.Equals(itemName, "Main Proxy", StringComparison.OrdinalIgnoreCase))
+                    {
+                        insertIdx = i + 1;
+                    }
+                    listEnd = i + 1;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (insertIdx < 0) insertIdx = listEnd;
+            string pad = new string(' ', itemIndent);
+            int addedOffset = 0;
+            for (int i = 0; i < nodeNames.Count; i++)
+            {
+                string nm = nodeNames[i];
+                if (existingItems.Contains(nm)) continue;
+                lines.Insert(insertIdx + addedOffset, pad + "- " + FormatSequenceItemName(nm));
+                existingItems.Add(nm);
+                addedOffset++;
+            }
+
+            string res = string.Join(nl, lines.ToArray());
+            return trailingNl ? (res + nl) : res;
+        }
+
+        private static string InjectNodesAndRelayIntoProxyGroupsBlock(string rawBlock, List<string> nodeNames, List<string> directNodeNames, bool needChainRelay, string nl)
+        {
+            if (string.IsNullOrEmpty(rawBlock)) return rawBlock;
+            string normalized = NormalizeToLf(rawBlock);
+            bool trailingNl = normalized.EndsWith("\n", StringComparison.Ordinal);
+            if (trailingNl) normalized = normalized.Substring(0, normalized.Length - 1);
+            var lines = new List<string>(normalized.Split('\n'));
+
+            // Scan top-level groups to detect Main Proxy, existing Chain-Relay, and visible groups
+            var visibleGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool hasChainRelay = false;
+            int groupIndent = 2;
+            int mainGroupStart = -1;
+            int mainGroupEnd = -1;
+            string curGroupName = "";
+            bool curHidden = false;
+            int curStart = -1;
+
+            for (int i = 1; i < lines.Count; i++)
+            {
+                string raw = lines[i];
+                if (IsBlankOrCommentLine(raw)) continue;
+                int indent = CountLeadingSpaces(raw);
+                string trimmed = raw.Substring(indent).Trim();
+
+                if (Regex.IsMatch(trimmed, @"^-\s*name\s*:"))
+                {
+                    if (!string.IsNullOrEmpty(curGroupName))
+                    {
+                        if (!curHidden) visibleGroups.Add(curGroupName);
+                        if (string.Equals(curGroupName, "Main Proxy", StringComparison.OrdinalIgnoreCase))
+                        {
+                            mainGroupStart = curStart;
+                            mainGroupEnd = i;
+                        }
+                    }
+                    groupIndent = indent;
+                    curStart = i;
+                    curHidden = false;
+                    Match m = Regex.Match(trimmed, @"^-\s*name\s*:\s*(.+)$");
+                    curGroupName = m.Success ? m.Groups[1].Value.Trim().Trim('"', '\'') : "";
+                    if (string.Equals(curGroupName, "Chain-Relay", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasChainRelay = true;
+                    }
+                }
+                else if (!string.IsNullOrEmpty(curGroupName) && indent > groupIndent)
+                {
+                    if (Regex.IsMatch(trimmed, @"^hidden\s*:\s*true\b", RegexOptions.IgnoreCase))
+                    {
+                        curHidden = true;
+                    }
+                }
+            }
+            if (!string.IsNullOrEmpty(curGroupName))
+            {
+                if (!curHidden) visibleGroups.Add(curGroupName);
+                if (string.Equals(curGroupName, "Main Proxy", StringComparison.OrdinalIgnoreCase))
+                {
+                    mainGroupStart = curStart;
+                    mainGroupEnd = lines.Count;
+                }
+            }
+
+            // 1. Insert custom node names into Main Proxy group's proxies: list (before 🌐 Direct)
+            int insertedIntoMain = 0;
+            if (mainGroupStart >= 0 && nodeNames != null && nodeNames.Count > 0)
+            {
+                int pxHeaderIdx = -1;
+                int pxIndent = -1;
+                for (int i = mainGroupStart + 1; i < mainGroupEnd; i++)
+                {
+                    string raw = lines[i];
+                    if (IsBlankOrCommentLine(raw)) continue;
+                    int indent = CountLeadingSpaces(raw);
+                    string trimmed = raw.Substring(indent).Trim();
+                    if (indent > groupIndent && trimmed.StartsWith("proxies:", StringComparison.Ordinal))
+                    {
+                        pxHeaderIdx = i;
+                        pxIndent = indent;
+                        break;
+                    }
+                }
+
+                if (pxHeaderIdx >= 0)
+                {
+                    int itemIndent = pxIndent + 2;
+                    int directIdx = -1;
+                    int listEnd = pxHeaderIdx + 1;
+                    var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    for (int i = pxHeaderIdx + 1; i < mainGroupEnd; i++)
+                    {
+                        string raw = lines[i];
+                        if (IsBlankOrCommentLine(raw))
+                        {
+                            listEnd = i + 1;
+                            continue;
+                        }
+                        int indent = CountLeadingSpaces(raw);
+                        string trimmed = raw.Substring(indent).Trim();
+                        if (indent <= pxIndent) break;
+                        if (trimmed.StartsWith("- ", StringComparison.Ordinal))
+                        {
+                            itemIndent = indent;
+                            string itemVal = trimmed.Substring(2).Trim().Trim('"', '\'');
+                            existing.Add(itemVal);
+                            if (string.Equals(itemVal, "🌐 Direct", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(itemVal, "DIRECT", StringComparison.OrdinalIgnoreCase))
+                            {
+                                directIdx = i;
+                            }
+                            listEnd = i + 1;
+                        }
+                        else if (trimmed.StartsWith("#", StringComparison.Ordinal))
+                        {
+                            listEnd = i + 1;
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+
+                    int insertAt = (directIdx >= 0) ? directIdx : listEnd;
+                    string pad = new string(' ', itemIndent);
+                    for (int i = 0; i < nodeNames.Count; i++)
+                    {
+                        string nm = nodeNames[i];
+                        if (existing.Contains(nm)) continue;
+                        lines.Insert(insertAt + insertedIntoMain, pad + "- " + FormatSequenceItemName(nm));
+                        existing.Add(nm);
+                        insertedIntoMain++;
+                    }
+                }
+            }
+
+            // 2. Dynamically insert Chain-Relay group right after Main Proxy if needed
+            if (needChainRelay && !hasChainRelay)
+            {
+                string[] candidates = new string[]
+                {
+                    "Main-HK", "Back-HK", "Extra-HK",
+                    "Main-JP", "Back-JP", "Extra-JP",
+                    "Main-SG", "Back-SG", "Extra-SG",
+                    "Main-US", "Back-US", "Extra-US",
+                    "Auto", "HK", "JP", "SG", "US", "TW", "KR", "Others"
+                };
+                var relayProxies = new List<string>();
+                var relaySeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    if (visibleGroups.Contains(candidates[i]) && relaySeen.Add(candidates[i]))
+                    {
+                        relayProxies.Add(candidates[i]);
+                    }
+                }
+                if (directNodeNames != null)
+                {
+                    for (int i = 0; i < directNodeNames.Count; i++)
+                    {
+                        string dn = directNodeNames[i];
+                        if (!string.IsNullOrWhiteSpace(dn) && relaySeen.Add(dn))
+                        {
+                            relayProxies.Add(dn);
+                        }
+                    }
+                }
+                if (relaySeen.Add("🌐 Direct"))
+                {
+                    relayProxies.Add("🌐 Direct");
+                }
+
+                string gPad = new string(' ', groupIndent);
+                string fPad = new string(' ', groupIndent + 2);
+                string iPad = new string(' ', groupIndent + 4);
+                var relayLines = new List<string>();
+                relayLines.Add(gPad + "- name: Chain-Relay");
+                relayLines.Add(fPad + "icon: \"https://api.iconify.design/mdi/transit-connection-variant.svg?color=%2310B981\"");
+                relayLines.Add(fPad + "type: select");
+                relayLines.Add(fPad + "proxies:");
+                for (int i = 0; i < relayProxies.Count; i++)
+                {
+                    relayLines.Add(iPad + "- " + FormatSequenceItemName(relayProxies[i]));
+                }
+
+                int insertGroupAt = (mainGroupEnd >= 0) ? (mainGroupEnd + insertedIntoMain) : lines.Count;
+                for (int i = 0; i < relayLines.Count; i++)
+                {
+                    lines.Insert(insertGroupAt + i, relayLines[i]);
+                }
+            }
+
+            string result = string.Join(nl, lines.ToArray());
+            return trailingNl ? (result + nl) : result;
+        }
+
         public static string AssembleRuntimeYaml(
             string baseYaml,
             string portsYaml,
@@ -1528,14 +1854,27 @@ namespace dekisugiwin.Core
             string hostsYaml,
             string rulesYaml)
         {
+            return AssembleRuntimeYaml(baseYaml, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, "");
+        }
+
+        public static string AssembleRuntimeYaml(
+            string baseYaml,
+            string portsYaml,
+            string dnsYaml,
+            string snifferYaml,
+            string hostsYaml,
+            string rulesYaml,
+            string nodesYaml)
+        {
             if (baseYaml == null) baseYaml = "";
             bool hasPorts = HasEffectiveOverrideContent(portsYaml);
             bool hasDns = HasEffectiveOverrideContent(dnsYaml);
             bool hasSniffer = HasEffectiveOverrideContent(snifferYaml);
             bool hasHosts = HasEffectiveOverrideContent(hostsYaml);
             bool hasRules = HasEffectiveOverrideContent(rulesYaml);
+            bool hasNodes = HasEffectiveOverrideContent(nodesYaml);
 
-            if (!hasPorts && !hasDns && !hasSniffer && !hasHosts && !hasRules)
+            if (!hasPorts && !hasDns && !hasSniffer && !hasHosts && !hasRules && !hasNodes)
             {
                 return StripBom(baseYaml);
             }
@@ -1545,6 +1884,7 @@ namespace dekisugiwin.Core
             if (hasSniffer) ValidateOverridePart("sniffer", snifferYaml);
             if (hasHosts) ValidateOverridePart("hosts", hostsYaml);
             if (hasRules) ValidateOverridePart("rules", rulesYaml);
+            if (hasNodes) ValidateOverridePart("nodes", nodesYaml);
 
             string nl = DetectLineEnding(baseYaml);
             List<YamlTopLevelBlock> baseBlocks = SplitTopLevelBlocks(baseYaml);
@@ -1626,6 +1966,88 @@ namespace dekisugiwin.Core
                     appendedRawKeys.Add("rules");
                 }
                 rawReplacements["rules"] = serializedRules;
+            }
+
+            if (hasNodes)
+            {
+                YamlMapNode nodesOvMap = ParseTopLevelMap(nodesYaml);
+                var incSeq = nodesOvMap.GetValue("proxies") as YamlSeqNode;
+                if (incSeq != null && incSeq.Items.Count > 0)
+                {
+                    var incNodes = new List<YamlMapNode>();
+                    var incNames = new List<string>();
+                    var incNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var directNodeNames = new List<string>();
+                    var directNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    bool needChainRelay = false;
+
+                    for (int i = 0; i < incSeq.Items.Count; i++)
+                    {
+                        var m = incSeq.Items[i] as YamlMapNode;
+                        if (m == null) continue;
+                        string nm = GetMapScalarValue(m, "name");
+                        if (string.IsNullOrEmpty(nm)) continue;
+                        incNodes.Add(m);
+                        if (incNameSet.Add(nm)) incNames.Add(nm);
+                        string dialer = GetMapScalarValue(m, "dialer-proxy");
+                        if (string.IsNullOrEmpty(dialer))
+                        {
+                            if (directNameSet.Add(nm)) directNodeNames.Add(nm);
+                        }
+                        else if (string.Equals(dialer, "Chain-Relay", StringComparison.OrdinalIgnoreCase))
+                        {
+                            needChainRelay = true;
+                        }
+                    }
+
+                    if (incNodes.Count > 0)
+                    {
+                        // 1. Merge into proxies:
+                        var mergedProxies = new YamlSeqNode();
+                        if (blockIndexByKey.ContainsKey("proxies"))
+                        {
+                            YamlMapNode parsedBaseProxies = ParseTopLevelMap(baseBlocks[blockIndexByKey["proxies"]].RawText);
+                            var baseSeq = parsedBaseProxies.GetValue("proxies") as YamlSeqNode;
+                            if (baseSeq != null)
+                            {
+                                for (int i = 0; i < baseSeq.Items.Count; i++)
+                                {
+                                    var baseMap = baseSeq.Items[i] as YamlMapNode;
+                                    if (baseMap != null)
+                                    {
+                                        string bName = GetMapScalarValue(baseMap, "name");
+                                        if (!string.IsNullOrEmpty(bName) && incNameSet.Contains(bName)) continue;
+                                    }
+                                    mergedProxies.Items.Add(baseSeq.Items[i].Clone());
+                                }
+                            }
+                        }
+                        for (int i = 0; i < incNodes.Count; i++)
+                        {
+                            mergedProxies.Items.Add(incNodes[i].Clone());
+                        }
+                        string serializedProxies = SerializeEntry("proxies", false, YamlQuoteStyle.None, mergedProxies, nl);
+                        if (!blockIndexByKey.ContainsKey("proxies") && !rawReplacements.ContainsKey("proxies"))
+                        {
+                            appendedRawKeys.Add("proxies");
+                        }
+                        rawReplacements["proxies"] = serializedProxies;
+
+                        // 2. Inject node names into &proxy_groups anchor block if present
+                        if (blockIndexByKey.ContainsKey("proxy_groups"))
+                        {
+                            string baseAnchorRaw = baseBlocks[blockIndexByKey["proxy_groups"]].RawText;
+                            rawReplacements["proxy_groups"] = InjectNodesIntoProxyGroupsAnchorBlock(baseAnchorRaw, incNames, nl);
+                        }
+
+                        // 3. Inject node names into Main Proxy & dynamically add Chain-Relay group if needed
+                        if (blockIndexByKey.ContainsKey("proxy-groups"))
+                        {
+                            string baseGroupsRaw = baseBlocks[blockIndexByKey["proxy-groups"]].RawText;
+                            rawReplacements["proxy-groups"] = InjectNodesAndRelayIntoProxyGroupsBlock(baseGroupsRaw, incNames, directNodeNames, needChainRelay, nl);
+                        }
+                    }
+                }
             }
 
             var output = new StringBuilder();
