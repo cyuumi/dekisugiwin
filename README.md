@@ -29,6 +29,7 @@
 - **Minimal Memory Footprint**: Uses the built-in Windows `.NET Framework 4.x` runtime cleanly, keeping active GUI memory down to a few tens of megabytes (and single-digit MB after startup trim or when minimized to tray).
 - **Resilient Lifecycle & Network Recovery**: Direct Win32 `CreateProcessW` core hosting, graceful `PATCH`/`PUT` TUN teardown, two-stage delayed `DnsFlushResolverCache`, pre-start IPv4 forwarding conflict check (including dedicated tweaks for **OPPO Connect / O+Connect** virtual adapter conflicts), and atomic system proxy registry restoration.
 - **Ready-to-Use Mainland China Routing**: Ships with anti-leak DNS policies, protocol sniffing, multi-subscription aggregation, and binary `.mrs` rulesets under [`config/`](config/) **specifically tuned for Mainland China network environments** (not tuned for local network environments outside Mainland China).
+- **Non-Destructive Modular Overrides & Custom Nodes**: Keeps base configs clean by isolating port/controller tweaks, `DNS` / `Sniffer` / `Hosts` / `Rules` overrides, and custom single/chain-relay nodes inside `config/overrides/*.yaml`, assembled dynamically into `config/runtime.yaml` with a built-in syntax-highlighted YAML/URI editor and `clash-amd64 -t` pre-validation.
 
 > *Repository Scope: This repository hosts dekisugiwin's full C# GUI source ([`src-cs/`](src-cs/)), build script ([`build_pure_cs.ps1`](build_pure_cs.ps1)), routing templates & `.mrs` rulesets ([`config/`](config/)), and reproducible GitHub Actions release workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)).*
 
@@ -48,13 +49,24 @@
 
 - **🌐 Mainland-China Routing Engine (`config/`) & Original Mode Injection**
   - **Enhanced Mode (`config/default.yaml`)** *(initialized as `config/config.yaml` in release bundles)*:
-    - Aggregates up to **3 parallel subscriptions** (`1.Main` / `2.Back` / `3.Extra`) with provider prefixes and automatic info-node filtering.
+    - Aggregates up to **3 parallel subscriptions** (`1.Main` / `2.Back` / `3.Extra`) with automatic info-node filtering; automatically hides per-provider groups (`Main-*` / `Back-*` / `Extra-*`) and prefixes when only 1 subscription is configured, and expands them automatically for 2–3 subscriptions.
     - **Anti-Leak DNS & Sniffing**: `Fake-IP` (`198.18.0.0/16`), `nameserver-policy`, captive-portal & DDNS bypasses, HTTP/TLS/QUIC sniffer, and `gvisor` Meta TUN.
     - **High-Speed `.mrs` Rulesets**: Primarily tuned for **Mainland China** traffic splitting—covering AI services (Gemini/OpenAI/etc.), GitHub, Steam, Discord, Netflix/YouTube/Spotify, Telegram, common domestic apps, WebRTC leak prevention, AdBlock, and UDP 443 stability rules.
   - **Original Mode (`config/original.yaml`) with Config Sanitization, Header Injection & `mihomo -t`**:
     - Paste any third-party Clash/Mihomo YAML subscription URL and click **Download Config**.
     - Automatically strips conflicting upstream top-level keys (`mixed-port`, `port`, `socks-port`, `redir-port`, `tproxy-port`, `allow-lan`, `external-controller`, `external-ui`, `external-ui-url`, `secret`, `tun`), then **injects dekisugiwin's unified local port/WebUI header (`mixed-port: 7890`, `external-controller: 127.0.0.1:9090`, `./Web/Zash/`, etc.) and current TUN block**—allowing arbitrary third-party configs to work directly with the control panel, built-in Zashboard, and TUN toggle.
     - Writes to a staging file and runs real **`clash-amd64 -t`** validation before replacing `original.yaml`, preventing broken configs from overwriting a working profile.
+
+- **🔧 Advanced View, Modular Overrides & Network Repair**
+  - **Visual Ports & Controller Control**: Edit `mixed-port`, `redir-port`, `tproxy-port`, `external-controller`, and `secret` (with reveal/hide eye toggle, Save/Reload, and Reset) directly in `config/overrides/ports.yaml`—available in both **Enhanced** and **Original** modes.
+  - **Non-Destructive Block Overrides (`config/overrides/*.yaml` → `config/runtime.yaml`)**: Modify whole-block **`DNS`**, **`Sniffer`**, **`Hosts`**, and Clash Party-compatible **`Rules`** (`+rules:` prepend, `rules+:` append before `MATCH`, `rules:` full replace) without mutating `config/config.yaml` or breaking YAML anchors. Each block carries its own enable/disable toggle persisted in `settings.xml`.
+  - **Built-In Syntax-Highlighted Code Editor**: Morandi Light+ `RICHEDIT50W` editor featuring YAML & URI syntax highlighting, line-number gutter, color emoji rendering, Enter auto-indent, `Tab`/`Shift+Tab` indent/outdent, plain-text paste, undo/redo stack, `Ln, Col` caret indicator, and real **`clash-amd64 -t`** staging validation before saving.
+  - **One-Click Network Repair**: Flushes DNS, closes stale connections, and recalibrates the Windows system proxy when LAN/device sharing or mode switching encounters residual issues.
+
+- **🔗 Custom Single Nodes & Chain Relay**
+  - **Multi-Protocol Quick Import**: Paste 12 URI schemes (`ss://` incl. SS-2022, `ssr://`, `vmess://`, `vless://` incl. Reality, `trojan://`, `hysteria2://`/`hy2://`, `hysteria://`, `tuic://`, `anytls://`, `socks5://`, `http://`/`https://`, `wireguard://`/`wg://`), residential proxy shorthand (`ip:port:user:pass` / `user:pass@ip:port`), or copy-resilient Clash YAML snippets (auto-dedent, fence/tab cleanup, type alias normalization, and double-quoted scientific `short-id`).
+  - **4-Column Card Manager**: Compact card grid with per-node **`Chain Relay`** (`dialer-proxy: Chain-Relay`) and **`UDP ON/OFF`** toggles, single-node highlighted YAML editor, live count badge on the dashboard button, and real **`clash-amd64 -t`** staging validation.
+  - **Dynamic `Chain-Relay` Group & Loop Prevention**: Automatically injects custom nodes into `proxies:`, `&proxy_groups`, and `Main Proxy`, and dynamically generates the `Chain-Relay` group populated with visible subscription groups and direct custom nodes—while excluding relay-chained nodes to prevent routing loops.
 
 - **🛠️ Windows Toolkit & Integrity-Verified Self-Updates**
   - **UWP Loopback Exemption Manager**: Scans and enables Windows Store / UWP app loopback exemptions in batch while recording only entries added by dekisugiwin (`config\uwp_added.txt`). When disabled or reset, only those tracked additions are revoked—for example, if you previously exempted Microsoft Store or another tool manually via system utilities or another proxy app, it stays exempted.
@@ -90,6 +102,7 @@
 - **低内存与快速冷启**：直接依托系统内置 `.NET Framework 4.x`，完整窗口状态下常态内存仅约数十 MB（启动整理及最小化驻留托盘后可低至几 MB），启动即连。
 - **稳定的生命周期与网络自愈**：底层 Win32 `CreateProcessW` 托管内核、退出或切模式前优雅关闭 TUN 网卡并配合两阶段延时 DNS 刷新、启动前 IPv4 Forwarding 回环冲突检测（针对 **OPPO 互联 / O+Connect** 跨屏虚拟网卡专项调优），以及系统代理原子还原，有效避免断网残留。
 - **面向中国大陆场景的精调分流体系**：仓库 [`config/`](config/) 目录内置长期主要面向**中国大陆网络环境**打磨的防泄露 DNS、Fake-IP、协议嗅探、`gvisor` TUN 与 `.mrs` 二进制分流配置，填入订阅即可直接使用（注：未针对其他国家/地区本地网络环境进行专项打磨）。
+- **无损模块化覆写与自定义节点管理**：端口/控制器、`DNS` / `Sniffer` / `Hosts` / `Rules` 覆写及自定义/链式代理节点独立保存在 `config/overrides/*.yaml` 中，运行时动态组装至 `config/runtime.yaml`，配备内置语法高亮 YAML/URI 编辑器与 `clash-amd64 -t` 预检，不污染基础配置。
 
 > *仓库说明：本仓库完整托管 dekisugiwin 的 C# 控制面板源码（[`src-cs/`](src-cs/)）、纯 `csc.exe` 构建脚本（[`build_pure_cs.ps1`](build_pure_cs.ps1)）、预设分流配置与规则（[`config/`](config/)），以及云端透明编译组装工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）。*
 
@@ -109,13 +122,24 @@
 
 - **⚙️ 中国大陆精调规则引擎 & 原生模式自动注入校验**
   - **增强模式（[`config/default.yaml`](config/default.yaml)）** *（发行包自动派生初始 `config/config.yaml`）*：
-    - 支持最多 **3 路订阅并行聚合**（`1.Main` / `2.Back` / `3.Extra`），自动添加来源前缀并正则过滤无效信息节点（到期/剩余流量提示不进测速与节点组）。
+    - 支持最多 **3 路订阅并行聚合**（`1.Main` / `2.Back` / `3.Extra`）并自动正则过滤无效信息节点（到期/剩余流量提示不进测速与节点组）；仅填写 1 条订阅时自动隐藏各源分组（`Main-*` / `Back-*` / `Extra-*`）与来源前缀，填写 2–3 条时自动展开。
     - **防 DNS 泄露架构**：内置 `Fake-IP`（`198.18.0.0/16`）、精细化 `nameserver-policy` 分流解析、Captive Portal 与 DDNS 直连闭环绕过、HTTP/TLS/QUIC 嗅探及 Meta TUN (`gvisor`)。
     - **全套 `.mrs` 二进制规则集**：重点围绕**中国大陆**常见分流需求长期维护，覆盖 AI 服务（Gemini / OpenAI 等）、GitHub、Steam、Discord、Netflix / YouTube / Spotify、Telegram、国内常用应用、广告拦截、WebRTC 泄露阻断及 UDP 443 稳定性优化。
   - **原生模式（`config/original.yaml`）自动洗头注入与校验**：
     - 填写第三方原生订阅链接后直接点击 **下载原生配置 / Download Config**，一步到位。
     - 拉取后先自动剔除原订阅中可能产生端口/面板冲突的顶层字段（`mixed-port`、`port`、`socks-port`、`redir-port`、`tproxy-port`、`allow-lan`、`external-controller`、`external-ui`、`external-ui-url`、`secret`、`tun`），随后**自动注入 dekisugiwin 统一的本地控制头（`mixed-port: 7890`、`external-controller: 127.0.0.1:9090`、`./Web/Zash/` 等）与当前状态对应的 `tun:` 配置段**，使任意第三方 Clash 配置都能无缝接入控制面板、内置 Zashboard 与 TUN 开关。
     - 注入完成后先写入临时文件并调用真实内核执行 **`clash-amd64 -t`** 校验，验证通过才会替换生效，避免损坏配置覆盖已有可用 `original.yaml`。
+
+- **🔧 高级设置、模块化覆写与一键修复**
+  - **可视化端口与控制接口**：支持直接编辑 `mixed-port`、`redir-port`、`tproxy-port`、`external-controller` 及 `secret`（带显隐眼睛切换、保存热重载与重置），结果独立存于 `config/overrides/ports.yaml`，增强与原生双模式通用。
+  - **无损配置块覆写（`config/overrides/*.yaml` → `config/runtime.yaml`）**：支持整块覆写 **`DNS`**、**`Sniffer`**、**`Hosts`** 以及兼容 Clash Party 语法的 **`Rules`**（`+rules:` 顶部前插、`rules+:` 追加至 `MATCH` 前、`rules:` 整表替换），每个区块自带独立启停拨杆开关（状态持久化于 `settings.xml`），完全不修改 `config/config.yaml` 或破坏 YAML 锚点。
+  - **内置语法高亮代码编辑器**：基于 `RICHEDIT50W` 的莫兰迪 Light+ 编辑器，支持 YAML 与 URI 链接语法高亮、行号栏、彩色 Emoji 渲染、回车自动缩进、`Tab`/`Shift+Tab` 缩进/反缩进、纯文本粘贴、撤销/重做栈与 `Ln, Col` 行列指示，保存前自动执行真实 **`clash-amd64 -t`** 校验。
+  - **一键网络与连接修复**：遇到局域网/手机互联异常、切模式卡顿或代理残留时，一键刷新 DNS、断开旧连接并校准系统代理。
+
+- **🔗 自定义单节点与链式代理**
+  - **全协议快速导入**：支持 12 种分享链接（`ss://` 含 SS-2022、`ssr://`、`vmess://`、`vless://` 含 Reality、`trojan://`、`hysteria2://`/`hy2://`、`hysteria://`、`tuic://`、`anytls://`、`socks5://`、`http://`/`https://`、`wireguard://`/`wg://`）、家宽简写格式（`ip:port:user:pass` / `user:pass@ip:port`）及防呆 Clash YAML 导入（自动对齐拖选公共缩进、剥离 Markdown 围栏/Tab、标准化协议别名并自动为科学计数法 `short-id` 补双引号）。
+  - **四列紧凑卡片管理**：内置 `链式 Relay`（`dialer-proxy: Chain-Relay`）与 `UDP ON/OFF` 独立开关、单节点高亮 YAML 编辑弹窗、面板按钮实时数量角标及 **`clash-amd64 -t`** 暂存预检。
+  - **动态 `Chain-Relay` 分组与防成环**：自动将自定义节点注入 `proxies:`、`&proxy_groups` 与 `Main Proxy`；存在链式节点时自动生成 `Chain-Relay` 分组并纳入可见订阅分组与直连自定义节点，同时严格排除已走链式的节点以杜绝成环。
 
 - **🛠️ 系统工具箱与安全防线**
   - **UWP 回环豁免追踪管理**：一键扫描并批量勾选 Windows 应用商店 / UWP 应用豁免，同时仅将由 dekisugiwin 本次新加入的条目记录在本地追踪文件（`config\uwp_added.txt`）中；关闭或重置时只撤销这些记录项，不影响用户原本的设置——例如你此前通过其他代理工具或系统命令行单独放行过的 Microsoft Store 或特定本地 UWP 应用，在关闭开关后仍会保持放行状态。
@@ -145,6 +169,8 @@
 | 控制面板 / Control Panel | 原生节点视图 / Native Nodes Panel |
 | :---: | :---: |
 | ![控制面板 Control Panel](assets/screenshot_panel.png) | ![原生节点选择 Native Nodes](assets/screenshot_nodes.png) |
+| 高级设置 / Advanced Settings | 自定义与链式节点 / Custom & Chain Relay Nodes |
+| ![高级设置 Advanced Settings](assets/screenshot_advanced.png) | ![自定义与链式节点 Custom & Chain Relay Nodes](assets/screenshot_custom_nodes.png) |
 
 ---
 
@@ -174,9 +200,9 @@ All C# GUI sources ([`src-cs/`](src-cs/)) are open-sourced under GPL-3.0 and com
 <details>
 <summary><b>Q3: 升级新版本时，已保存的订阅和配置会丢失吗？ / Will updating overwrite my saved subscriptions or settings?</b></summary>
 
-不会。内置自更新会在替换主程序前自动备份并无损迁移您的 `config/settings.xml`、`config/original.yaml`、多订阅链接及 TUN 状态。
+不会。内置自更新会在替换主程序前自动备份并无损迁移您的 `config/settings.xml`、`config/original.yaml`、`config/overrides/`、多订阅链接及 TUN 状态。
 
-No. The built-in updater automatically preserves and migrates your `config/settings.xml`, `config/original.yaml`, subscription URLs, and TUN state before replacing binaries.
+No. The built-in updater automatically preserves and migrates your `config/settings.xml`, `config/original.yaml`, `config/overrides/`, subscription URLs, and TUN state before replacing binaries.
 </details>
 
 <details>
@@ -190,11 +216,11 @@ Normal exits restore Windows system proxy and DNS automatically. If a hard crash
 <details>
 <summary><b>Q5: 可以自行修改 `config` 配置文件吗？有哪些不能改的地方？ / Can I edit config files manually? What should I avoid changing?</b></summary>
 
-可以自行按需修改 `config/config.yaml` 或 `config/original.yaml` 中的节点、规则、DNS 策略等常规配置；**但请勿随意修改或删除端口与控制接口相关字段**（尤其是 `mixed-port`、`external-controller`、`external-ui`、`secret`）。
+推荐优先使用内置的 **高级 / Advanced** 与 **自定义 / Custom** 界面来修改端口、控制器/`secret`、`DNS`/`Sniffer`/`Hosts`/`Rules` 覆写以及自定义/链式代理节点：这些改动会独立保存在 `config/overrides/` 下，保存前自动执行真实 `clash-amd64 -t` 校验并组装至 `config/runtime.yaml`，面板与代理设置也会自动同步。
 
-控制面板的系统代理设置、节点切换、延迟测速与 WebUI 跳转均依赖配置中的本地监听端口（默认 `7890`）与本地控制器配置（默认 `127.0.0.1:9090`）。修改监听地址、删改端口或填错格式会导致面板无法正常读取内核状态、测速切换失灵或系统代理异常；如因误改出现异常，请改回默认端口或点击增强模式面板中的 **还原 / Restore** 恢复默认配置。
+如果您仍需手动编辑 `config/config.yaml` 或 `config/original.yaml`，请尽量保留 `mixed-port`、`external-controller`、`external-ui` 与 `secret` 等控制接口字段的合法格式；若误改导致异常，可在对应界面点击 **重置 / Reset** 或在增强模式面板点击 **还原 / Restore** 恢复默认配置。
 
-You may customize routing rules, proxy groups, and DNS settings inside `config/config.yaml` or `config/original.yaml`, **but please do NOT modify or remove the port and controller fields** (especially `mixed-port`, `external-controller`, `external-ui`, and `secret`). The control panel's system proxy setup, node switching, latency testing, and WebUI launcher rely on these local endpoints (default `7890` / `127.0.0.1:9090`); changing them or breaking their format can cause panel controls or proxy routing to malfunction. If issues occur after manual edits, revert to the default ports or click **Restore** in Enhanced Mode.
+We recommend managing ports, controller/`secret`, `DNS`/`Sniffer`/`Hosts`/`Rules` overrides, and custom/chain-relay nodes directly through the built-in **Advanced** and **Custom** views. Changes are isolated in `config/overrides/`, pre-validated with real `clash-amd64 -t` into `config/runtime.yaml`, and synced automatically with the panel. If you still edit `config/config.yaml` or `config/original.yaml` manually, keep fields such as `mixed-port`, `external-controller`, `external-ui`, and `secret` valid; if anything breaks, use **Reset** in the corresponding view or **Restore** in Enhanced Mode.
 </details>
 
 ---
