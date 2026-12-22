@@ -13,9 +13,9 @@ using dekisugiwin.UI.Dialogs;
 
 namespace dekisugiwin.UI.Views
 {
-    public class SettingsView : UserControl
+    public class AdvancedView : UserControl
     {
-        public event EventHandler SettingsApplied;
+        public event EventHandler AdvancedApplied;
 
         private static readonly Point ToastAnchorLeftCol = new Point(84, 44);
         private static readonly Point ToastAnchorRightCol = new Point(456, 44);
@@ -465,7 +465,7 @@ namespace dekisugiwin.UI.Views
         private Label _lblNetRepairStatus;
         private CrispyButton _btnRepairNetwork;
 
-        private bool _settingsBusy = false;
+        private bool _isBusy = false;
         private bool _isNativeMode = false;
         private string _committedMixed = "";
         private string _committedRedir = "";
@@ -473,7 +473,7 @@ namespace dekisugiwin.UI.Views
         private string _committedCtrl = "";
         private string _committedSecret = "";
 
-        public SettingsView()
+        public AdvancedView()
         {
             this.DoubleBuffered = true;
             this.BackColor = Theme.ColorBg;
@@ -512,7 +512,7 @@ namespace dekisugiwin.UI.Views
             };
             cardPorts.Controls.Add(_lblMixedPort);
 
-            _txtMixedPort = CreateSettingsTextBox(new Point(110, 36), new Size(230, 26));
+            _txtMixedPort = CreateInputTextBox(new Point(110, 36), new Size(230, 26));
             BindPortKeyShortcuts(_txtMixedPort);
             cardPorts.Controls.Add(_txtMixedPort);
 
@@ -527,7 +527,7 @@ namespace dekisugiwin.UI.Views
             };
             cardPorts.Controls.Add(_lblRedirPort);
 
-            _txtRedirPort = CreateSettingsTextBox(new Point(110, 82), new Size(230, 26));
+            _txtRedirPort = CreateInputTextBox(new Point(110, 82), new Size(230, 26));
             BindPortKeyShortcuts(_txtRedirPort);
             cardPorts.Controls.Add(_txtRedirPort);
 
@@ -542,7 +542,7 @@ namespace dekisugiwin.UI.Views
             };
             cardPorts.Controls.Add(_lblTProxyPort);
 
-            _txtTProxyPort = CreateSettingsTextBox(new Point(110, 128), new Size(230, 26));
+            _txtTProxyPort = CreateInputTextBox(new Point(110, 128), new Size(230, 26));
             BindPortKeyShortcuts(_txtTProxyPort);
             cardPorts.Controls.Add(_txtTProxyPort);
 
@@ -557,7 +557,7 @@ namespace dekisugiwin.UI.Views
             };
             cardPorts.Controls.Add(_lblController);
 
-            _txtController = CreateSettingsTextBox(new Point(110, 174), new Size(230, 26));
+            _txtController = CreateInputTextBox(new Point(110, 174), new Size(230, 26));
             BindPortKeyShortcuts(_txtController);
             cardPorts.Controls.Add(_txtController);
 
@@ -572,7 +572,7 @@ namespace dekisugiwin.UI.Views
             };
             cardPorts.Controls.Add(lblSecret);
 
-            _txtSecret = CreateSettingsTextBox(new Point(110, 220), new Size(190, 26));
+            _txtSecret = CreateInputTextBox(new Point(110, 220), new Size(190, 26));
             _txtSecret.InnerTextBox.UseSystemPasswordChar = true;
             BindPortKeyShortcuts(_txtSecret);
             cardPorts.Controls.Add(_txtSecret);
@@ -714,7 +714,7 @@ namespace dekisugiwin.UI.Views
             if (_txtSecret != null) _txtSecret.Text = _committedSecret;
         }
 
-        private ModernTextBox CreateSettingsTextBox(Point loc, Size sz)
+        private ModernTextBox CreateInputTextBox(Point loc, Size sz)
         {
             return new ModernTextBox
             {
@@ -837,21 +837,21 @@ namespace dekisugiwin.UI.Views
                 _cardOverrides.TextColor = _isNativeMode ? Theme.ColorTextDisabled : Theme.ColorText;
             }
 
-            ApplySettingsInteractiveState();
+            ApplyInteractiveState();
             if (_cardOverrides != null) _cardOverrides.Invalidate(true);
         }
 
-        private void ApplySettingsInteractiveState()
+        private void ApplyInteractiveState()
         {
-            bool portsEnabled = !_settingsBusy;
-            bool blocksEnabled = !_settingsBusy && !_isNativeMode;
+            bool portsEnabled = !_isBusy;
+            bool blocksEnabled = !_isBusy && !_isNativeMode;
             if (_btnSavePorts != null) _btnSavePorts.Enabled = portsEnabled;
             if (_btnResetPorts != null) _btnResetPorts.Enabled = portsEnabled;
-            if (_txtMixedPort != null && _txtMixedPort.InnerTextBox != null) _txtMixedPort.InnerTextBox.ReadOnly = _settingsBusy;
-            if (_txtRedirPort != null && _txtRedirPort.InnerTextBox != null) _txtRedirPort.InnerTextBox.ReadOnly = _settingsBusy;
-            if (_txtTProxyPort != null && _txtTProxyPort.InnerTextBox != null) _txtTProxyPort.InnerTextBox.ReadOnly = _settingsBusy;
-            if (_txtController != null && _txtController.InnerTextBox != null) _txtController.InnerTextBox.ReadOnly = _settingsBusy;
-            if (_txtSecret != null && _txtSecret.InnerTextBox != null) _txtSecret.InnerTextBox.ReadOnly = _settingsBusy;
+            if (_txtMixedPort != null && _txtMixedPort.InnerTextBox != null) _txtMixedPort.InnerTextBox.ReadOnly = _isBusy;
+            if (_txtRedirPort != null && _txtRedirPort.InnerTextBox != null) _txtRedirPort.InnerTextBox.ReadOnly = _isBusy;
+            if (_txtTProxyPort != null && _txtTProxyPort.InnerTextBox != null) _txtTProxyPort.InnerTextBox.ReadOnly = _isBusy;
+            if (_txtController != null && _txtController.InnerTextBox != null) _txtController.InnerTextBox.ReadOnly = _isBusy;
+            if (_txtSecret != null && _txtSecret.InnerTextBox != null) _txtSecret.InnerTextBox.ReadOnly = _isBusy;
             if (_btnSecDns != null) _btnSecDns.Enabled = blocksEnabled;
             if (_btnSecSniffer != null) _btnSecSniffer.Enabled = blocksEnabled;
             if (_btnSecHosts != null) _btnSecHosts.Enabled = blocksEnabled;
@@ -861,7 +861,7 @@ namespace dekisugiwin.UI.Views
 
         private void HandleSectionToggleClick(string sectionKey)
         {
-            if (_settingsBusy || _isNativeMode) return;
+            if (_isBusy || _isNativeMode) return;
             bool currentlyEnabled = CoreLifecycleEngine.IsOverridePartEnabled(sectionKey);
             bool targetEnabled = !currentlyEnabled;
             if (targetEnabled && !CoreLifecycleEngine.HasOverridePart(sectionKey))
@@ -871,7 +871,7 @@ namespace dekisugiwin.UI.Views
             }
 
             string display = GetSectionDisplayName(sectionKey);
-            SetSettingsBusy(true);
+            SetBusy(true);
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 string err;
@@ -884,11 +884,11 @@ namespace dekisugiwin.UI.Views
                     this.BeginInvoke((MethodInvoker)delegate
                     {
                         if (this.IsDisposed) return;
-                        SetSettingsBusy(false);
+                        SetBusy(false);
                         RefreshView();
                         if (ok)
                         {
-                            OnSettingsApplied();
+                            OnAdvancedApplied();
                             string msg = targetEnabled
                                 ? (display + " 覆写已开启 / Enabled")
                                 : (display + " 覆写已关闭 / Disabled");
@@ -909,24 +909,24 @@ namespace dekisugiwin.UI.Views
             });
         }
 
-        private void SetSettingsBusy(bool busy)
+        private void SetBusy(bool busy)
         {
-            _settingsBusy = busy;
-            ApplySettingsInteractiveState();
+            _isBusy = busy;
+            ApplyInteractiveState();
         }
 
-        private void OnSettingsApplied()
+        private void OnAdvancedApplied()
         {
-            if (SettingsApplied != null)
+            if (AdvancedApplied != null)
             {
-                try { SettingsApplied(this, EventArgs.Empty); } catch { }
+                try { AdvancedApplied(this, EventArgs.Empty); } catch { }
             }
         }
 
         private void ApplyPortsOverrideAsync(string updatedPortsYaml, bool isReset)
         {
-            if (_settingsBusy) return;
-            SetSettingsBusy(true);
+            if (_isBusy) return;
+            SetBusy(true);
             if (isReset)
             {
                 if (_btnResetPorts != null)
@@ -962,11 +962,11 @@ namespace dekisugiwin.UI.Views
                             _btnResetPorts.Text = "↺ 重置\nReset";
                             _btnResetPorts.Invalidate();
                         }
-                        SetSettingsBusy(false);
+                        SetBusy(false);
                         RefreshView();
                         if (ok)
                         {
-                            OnSettingsApplied();
+                            OnAdvancedApplied();
                             string msg;
                             if (isReset)
                             {
@@ -1001,7 +1001,7 @@ namespace dekisugiwin.UI.Views
 
         private void HandleSavePortsClick()
         {
-            if (_settingsBusy) return;
+            if (_isBusy) return;
             string mixed, redir, tproxy, ctrl, err;
             if (!YamlMergeEngine.TryNormalizePortInput(_txtMixedPort.Text, out mixed, out err) ||
                 !YamlMergeEngine.TryNormalizePortInput(_txtRedirPort.Text, out redir, out err) ||
@@ -1052,7 +1052,7 @@ namespace dekisugiwin.UI.Views
 
         private void HandleResetPortsClick()
         {
-            if (_settingsBusy) return;
+            if (_isBusy) return;
             if (!CoreLifecycleEngine.HasOverridePart("ports"))
             {
                 RefreshView();
@@ -1064,7 +1064,7 @@ namespace dekisugiwin.UI.Views
 
         private void OpenSectionOverrideEditor(string sectionKey)
         {
-            if (_settingsBusy || _isNativeMode) return;
+            if (_isBusy || _isNativeMode) return;
             string display = sectionKey.ToUpperInvariant();
             if (sectionKey == "sniffer") display = "Sniffer";
             else if (sectionKey == "hosts") display = "Hosts";
@@ -1127,7 +1127,7 @@ namespace dekisugiwin.UI.Views
             if (saved)
             {
                 RefreshView();
-                OnSettingsApplied();
+                OnAdvancedApplied();
                 string savedMsg = CoreLifecycleEngine.HasOverridePart(sectionKey)
                     ? display + " 覆写已生效 / Applied"
                     : display + " 已恢复默认 / Default";
@@ -1137,8 +1137,8 @@ namespace dekisugiwin.UI.Views
 
         private void HandleRepairNetworkClick()
         {
-            if (_settingsBusy) return;
-            SetSettingsBusy(true);
+            if (_isBusy) return;
+            SetBusy(true);
             if (_btnRepairNetwork != null)
             {
                 _btnRepairNetwork.Text = "⏳ 修复中\nRepairing";
@@ -1151,7 +1151,7 @@ namespace dekisugiwin.UI.Views
                     _btnRepairNetwork.Text = "🔧 一键修复网络\nRepair Network";
                     _btnRepairNetwork.Invalidate();
                 }
-                SetSettingsBusy(false);
+                SetBusy(false);
             };
 
             ThreadPool.QueueUserWorkItem(_ =>
@@ -1207,7 +1207,7 @@ namespace dekisugiwin.UI.Views
                                 {
                                     if (this.IsDisposed) return;
                                     restoreRepairBtn();
-                                    OnSettingsApplied();
+                                    OnAdvancedApplied();
                                     CenterMsgBox.Show(
                                         this.FindForm(),
                                         summary,

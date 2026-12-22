@@ -84,7 +84,7 @@ $sourceFiles = @(
     (Join-Path $SrcCsDir "UI\Views\DashboardView.ConfigAndService.cs"),
     (Join-Path $SrcCsDir "UI\Views\NodesView.cs"),
     (Join-Path $SrcCsDir "UI\Views\NodesView.Providers.cs"),
-    (Join-Path $SrcCsDir "UI\Views\SettingsView.cs"),
+    (Join-Path $SrcCsDir "UI\Views\AdvancedView.cs"),
     (Join-Path $SrcCsDir "UI\TrayManager.cs"),
     (Join-Path $SrcCsDir "UI\FormMain.cs"),
     (Join-Path $SrcCsDir "Program.cs")
