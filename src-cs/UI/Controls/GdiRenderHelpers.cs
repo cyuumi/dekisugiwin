@@ -997,6 +997,7 @@ public class FloatingToastControl : Form {
     private Rectangle _closeRect;
     private bool _closeHover = false;
     private Form _currentOwner = null;
+    private Point? _customClientLocation = null;
     public string ToastTitle { get; set; }
     public string ToastMessage { get; set; }
     public string ToastType { get; set; } // "error", "success", "info"
@@ -1050,16 +1051,22 @@ public class FloatingToastControl : Form {
     }
     private void RepositionToOwner() {
         if (_currentOwner != null && !_currentOwner.IsDisposed && _currentOwner.Visible && _currentOwner.WindowState != FormWindowState.Minimized) {
-            Point p = _currentOwner.PointToScreen(new Point(_currentOwner.ClientSize.Width - this.Width - 16, 50));
+            Point clientPt = _customClientLocation.HasValue
+                ? _customClientLocation.Value
+                : new Point(_currentOwner.ClientSize.Width - this.Width - 16, 50);
+            Point p = _currentOwner.PointToScreen(clientPt);
             this.Location = p;
         } else {
             this.Hide();
         }
     }
     public static void ShowToast(Form owner, string title, string message, string type) {
+        ShowToast(owner, title, message, type, null);
+    }
+    public static void ShowToast(Form owner, string title, string message, string type, Point? clientLocation) {
         if (owner == null || owner.IsDisposed) return;
         if (owner.InvokeRequired) {
-            owner.BeginInvoke(new Action(() => ShowToast(owner, title, message, type)));
+            owner.BeginInvoke(new Action(() => ShowToast(owner, title, message, type, clientLocation)));
             return;
         }
         if (_instance == null || _instance.IsDisposed) {
@@ -1081,6 +1088,7 @@ public class FloatingToastControl : Form {
         _instance.ToastTitle = title ?? "";
         _instance.ToastMessage = message ?? "";
         _instance.ToastType = (type ?? "info").ToLower();
+        _instance._customClientLocation = clientLocation;
         _instance.RepositionToOwner();
         _instance._timer.Stop();
         _instance._timer.Start();

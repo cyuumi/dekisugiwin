@@ -252,6 +252,10 @@ namespace dekisugiwin.Core
     public static string SettingsPath { get { return Path.Combine(ConfigDir, "settings.xml"); } }
     public static string ConfigPath { get { return Path.Combine(ConfigDir, "config.yaml"); } }
     public static string NativeConfigPath { get { return Path.Combine(ConfigDir, "original.yaml"); } }
+    public static string OverridesDir { get { return Path.Combine(ConfigDir, "overrides"); } }
+    public static string RuntimeConfigPath { get { return Path.Combine(ConfigDir, "runtime.yaml"); } }
+    public static string LegacyOverridePath { get { return Path.Combine(ConfigDir, "override.yaml"); } }
+    private static readonly object _legacyMigrateLock = new object();
     public static string ClashPath { get { return Path.Combine(BaseDir, "bin", "clash-amd64.exe"); } }
     public static string LogDir { get { return Path.Combine(ConfigDir, "log"); } }
 
@@ -837,16 +841,653 @@ namespace dekisugiwin.Core
         return "mixed-port: 7890\r\nredir-port: 7891\r\ntproxy-port: 1536\r\nexternal-controller: 127.0.0.1:9090\r\nexternal-ui-url: \"https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip\"\r\nexternal-ui: \"./Web/Zash/\"\r\nsecret: \"\"\r\nallow-lan: true";
     }
 
+    public static string GetActiveBaseConfigPath() {
+        return string.Equals(GetRunMode(), "native", StringComparison.OrdinalIgnoreCase)
+            ? NativeConfigPath
+            : ConfigPath;
+    }
+
+    private static bool IsNativeConfigPath(string path) {
+        return !string.IsNullOrEmpty(path)
+            && string.Equals(path, NativeConfigPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string GetOverridePartPath(string partName) {
+        return Path.Combine(OverridesDir, (partName ?? "").Trim().ToLowerInvariant() + ".yaml");
+    }
+
+    public static void EnsureLegacyOverrideMigrated() {
+        try {
+            if (!File.Exists(LegacyOverridePath)) return;
+        } catch {
+            return;
+        }
+
+        lock (_legacyMigrateLock) {
+            try {
+                if (!File.Exists(LegacyOverridePath)) return;
+
+                string legacyRaw = YamlMergeEngine.StripBom(File.ReadAllText(LegacyOverridePath, Encoding.UTF8));
+                if (!YamlMergeEngine.HasEffectiveOverrideContent(legacyRaw)) {
+                    try { File.Delete(LegacyOverridePath); } catch {}
+                    return;
+                }
+
+                string baseRaw = "";
+                if (File.Exists(ConfigPath)) {
+                    baseRaw = File.ReadAllText(ConfigPath, Encoding.UTF8);
+                } else if (File.Exists(NativeConfigPath)) {
+                    baseRaw = File.ReadAllText(NativeConfigPath, Encoding.UTF8);
+                }
+
+                string portsYaml;
+                string dnsYaml;
+                string snifferYaml;
+                string hostsYaml;
+                string rulesYaml;
+                YamlMergeEngine.SplitLegacyOverrideToParts(
+                    legacyRaw,
+                    baseRaw,
+                    out portsYaml,
+                    out dnsYaml,
+                    out snifferYaml,
+                    out hostsYaml,
+                    out rulesYaml);
+
+                string[] names = new string[] { "ports", "dns", "sniffer", "hosts", "rules" };
+                string[] contents = new string[] { portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml };
+                bool wrotePorts = false;
+
+                for (int i = 0; i < names.Length; i++) {
+                    string partName = names[i];
+                    string partContent = contents[i];
+                    if (!YamlMergeEngine.HasEffectiveOverrideContent(partContent)) continue;
+
+                    string dest = GetOverridePartPath(partName);
+                    if (File.Exists(dest)) continue;
+
+                    string nl = YamlMergeEngine.DetectLineEnding(partContent);
+                    WriteTextAtomicUtf8NoBom(dest, partContent.TrimEnd('\r', '\n') + nl);
+                    if (string.Equals(partName, "ports", StringComparison.Ordinal)) {
+                        wrotePorts = true;
+                    }
+                }
+
+                if (wrotePorts) {
+                    InvalidateSecretCache();
+                }
+
+                try { File.Delete(LegacyOverridePath); } catch {}
+            } catch (Exception ex) {
+                AppLogger.Error("EnsureLegacyOverrideMigrated", ex);
+                try {
+                    string backupPath = LegacyOverridePath + ".legacy_error";
+                    File.Copy(LegacyOverridePath, backupPath, true);
+                    File.Delete(LegacyOverridePath);
+                } catch {}
+            }
+        }
+    }
+
+    public static string ReadOverridePartText(string partName) {
+        try {
+            EnsureLegacyOverrideMigrated();
+            string p = GetOverridePartPath(partName);
+            if (File.Exists(p)) {
+                return YamlMergeEngine.StripBom(File.ReadAllText(p, Encoding.UTF8));
+            }
+        } catch {}
+        return "";
+    }
+
+    public static bool HasOverridePart(string partName) {
+        return YamlMergeEngine.HasEffectiveOverrideContent(ReadOverridePartText(partName));
+    }
+
+    private static readonly object _disabledOvLock = new object();
+    private static readonly string[] BlockOverrideParts = new string[] { "dns", "sniffer", "hosts", "rules" };
+
+    private static bool IsBlockOverridePart(string partName) {
+        string norm = (partName ?? "").Trim().ToLowerInvariant();
+        return norm == "dns" || norm == "sniffer" || norm == "hosts" || norm == "rules";
+    }
+
+    public static HashSet<string> ParseDisabledOverridesCsv(string csv) {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(csv)) return result;
+        string[] tokens = csv.Split(new char[] { ',', ';', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < tokens.Length; i++) {
+            string t = tokens[i].Trim().ToLowerInvariant();
+            if (IsBlockOverridePart(t)) {
+                result.Add(t);
+            }
+        }
+        return result;
+    }
+
+    public static string FormatDisabledOverridesCsv(IEnumerable<string> disabledParts) {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (disabledParts != null) {
+            foreach (string p in disabledParts) {
+                string norm = (p ?? "").Trim().ToLowerInvariant();
+                if (IsBlockOverridePart(norm)) set.Add(norm);
+            }
+        }
+        var ordered = new List<string>();
+        for (int i = 0; i < BlockOverrideParts.Length; i++) {
+            if (set.Contains(BlockOverrideParts[i])) {
+                ordered.Add(BlockOverrideParts[i]);
+            }
+        }
+        return string.Join(",", ordered.ToArray());
+    }
+
+    private static HashSet<string> GetDisabledOverrideParts() {
+        lock (_disabledOvLock) {
+            try {
+                if (File.Exists(SettingsPath)) {
+                    var doc = new XmlDocument();
+                    doc.Load(SettingsPath);
+                    var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("DisabledOverrides") : null;
+                    if (node != null && !string.IsNullOrEmpty(node.InnerText)) {
+                        return ParseDisabledOverridesCsv(node.InnerText);
+                    }
+                }
+            } catch {}
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static void SaveDisabledOverrideParts(HashSet<string> disabledSet) {
+        lock (_disabledOvLock) {
+            try {
+                EnsureSettingsXml();
+                var doc = new XmlDocument();
+                doc.Load(SettingsPath);
+                var root = doc.DocumentElement;
+                if (root != null) {
+                    var node = root.SelectSingleNode("DisabledOverrides");
+                    if (node == null) {
+                        node = doc.CreateElement("DisabledOverrides");
+                        root.AppendChild(node);
+                    }
+                    node.InnerText = FormatDisabledOverridesCsv(disabledSet);
+                    doc.Save(SettingsPath);
+                }
+            } catch (Exception ex) {
+                AppLogger.Error("SaveDisabledOverrideParts", ex);
+            }
+        }
+    }
+
+    public static bool IsOverridePartDisabled(string partName) {
+        string norm = (partName ?? "").Trim().ToLowerInvariant();
+        if (!IsBlockOverridePart(norm)) return false;
+        return GetDisabledOverrideParts().Contains(norm);
+    }
+
+    public static bool IsOverridePartEnabled(string partName) {
+        string norm = (partName ?? "").Trim().ToLowerInvariant();
+        if (!IsBlockOverridePart(norm)) return HasOverridePart(norm);
+        return HasOverridePart(norm) && !IsOverridePartDisabled(norm);
+    }
+
+    public static string ReadActiveOverridePartText(string partName) {
+        return IsOverridePartEnabled(partName) ? ReadOverridePartText(partName) : "";
+    }
+
+    public static bool HasAnyBlockOverrides() {
+        return IsOverridePartEnabled("dns")
+            || IsOverridePartEnabled("sniffer")
+            || IsOverridePartEnabled("hosts")
+            || IsOverridePartEnabled("rules");
+    }
+
+    public static bool HasActiveOverrides() {
+        try {
+            bool isNative = string.Equals(GetRunMode(), "native", StringComparison.OrdinalIgnoreCase);
+            return isNative
+                ? HasOverridePart("ports")
+                : (HasOverridePart("ports") || HasAnyBlockOverrides());
+        } catch {
+            return false;
+        }
+    }
+
+    public static string GetEffectiveReadableConfigPath() {
+        try {
+            if (HasActiveOverrides() && File.Exists(RuntimeConfigPath)) {
+                return RuntimeConfigPath;
+            }
+        } catch {}
+        return GetActiveBaseConfigPath();
+    }
+
+    public static void InvalidateSecretCache() {
+        lock (_secretCacheLock) {
+            _cachedSecretPath = "";
+            _cachedSecretTicks = -1;
+            _cachedSecretLength = -1;
+            _cachedSecretValue = "";
+        }
+    }
+
+    public static int ExtractTopLevelIntScalar(string rawYaml, string keyName) {
+        string rawVal;
+        if (TryGetTopLevelScalarRawValue(rawYaml, keyName, out rawVal)) {
+            string parsed = ParseYamlScalar(rawVal);
+            int val;
+            if (int.TryParse(parsed, out val)) return val;
+        }
+        return -1;
+    }
+
+    private static void WriteTextAtomicUtf8NoBom(string targetPath, string content) {
+        string dir = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) {
+            Directory.CreateDirectory(dir);
+        }
+        string tmpPath = targetPath + ".tmp";
+        File.WriteAllText(tmpPath, content ?? "", new UTF8Encoding(false));
+        if (File.Exists(targetPath)) {
+            try {
+                File.Replace(tmpPath, targetPath, null);
+                return;
+            } catch {
+                File.Copy(tmpPath, targetPath, true);
+                try { File.Delete(tmpPath); } catch {}
+                return;
+            }
+        }
+        File.Move(tmpPath, targetPath);
+    }
+
+    private static bool BuildRuntimeFromParts(
+        string baseCfgPath,
+        string portsYaml,
+        string dnsYaml,
+        string snifferYaml,
+        string hostsYaml,
+        string rulesYaml,
+        out string mergedYaml,
+        out string error,
+        out bool hasEffectiveForBase)
+    {
+        mergedYaml = "";
+        error = "";
+        hasEffectiveForBase = false;
+        try {
+            if (string.IsNullOrEmpty(baseCfgPath) || !File.Exists(baseCfgPath)) {
+                error = "未找到基础配置文件：\nBase configuration file not found:\n" + (baseCfgPath ?? "");
+                return false;
+            }
+            string baseRaw = File.ReadAllText(baseCfgPath, Encoding.UTF8);
+            bool isNative = IsNativeConfigPath(baseCfgPath);
+            string effDns = isNative ? "" : dnsYaml;
+            string effSniffer = isNative ? "" : snifferYaml;
+            string effHosts = isNative ? "" : hostsYaml;
+            string effRules = isNative ? "" : rulesYaml;
+
+            hasEffectiveForBase = YamlMergeEngine.HasEffectiveOverrideContent(portsYaml)
+                || YamlMergeEngine.HasEffectiveOverrideContent(effDns)
+                || YamlMergeEngine.HasEffectiveOverrideContent(effSniffer)
+                || YamlMergeEngine.HasEffectiveOverrideContent(effHosts)
+                || YamlMergeEngine.HasEffectiveOverrideContent(effRules);
+
+            if (!hasEffectiveForBase) {
+                mergedYaml = YamlMergeEngine.StripBom(baseRaw);
+                return true;
+            }
+
+            mergedYaml = YamlMergeEngine.AssembleRuntimeYaml(baseRaw, portsYaml, effDns, effSniffer, effHosts, effRules);
+            return true;
+        } catch (YamlParseException yex) {
+            error = "覆写配置语法错误：\nOverride YAML syntax error:\n" + yex.Message;
+            return false;
+        } catch (Exception ex) {
+            error = "组装 runtime.yaml 失败：\nFailed to assemble runtime.yaml:\n" + ex.Message;
+            return false;
+        }
+    }
+
+    public static bool EnsureRuntimeConfigForBase(string baseCfgPath, out string effectivePath, out string error) {
+        effectivePath = baseCfgPath;
+        error = "";
+        try {
+            string portsYaml = ReadOverridePartText("ports");
+            string dnsYaml = ReadActiveOverridePartText("dns");
+            string snifferYaml = ReadActiveOverridePartText("sniffer");
+            string hostsYaml = ReadActiveOverridePartText("hosts");
+            string rulesYaml = ReadActiveOverridePartText("rules");
+
+            string mergedYaml;
+            bool hasEff;
+            if (!BuildRuntimeFromParts(baseCfgPath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, out mergedYaml, out error, out hasEff)) {
+                return false;
+            }
+            if (!hasEff) return true;
+
+            WriteTextAtomicUtf8NoBom(RuntimeConfigPath, mergedYaml);
+            effectivePath = RuntimeConfigPath;
+            return true;
+        } catch (Exception ex) {
+            error = "生成 runtime.yaml 失败：\nFailed to write runtime.yaml:\n" + ex.Message;
+            AppLogger.Error("EnsureRuntimeConfigForBase", ex);
+            return false;
+        }
+    }
+
+    private static bool PersistPartAndApply(
+        string[] partNamesToUpdate,
+        string[] newContents,
+        out string errorSummary,
+        out bool restartedCore)
+    {
+        errorSummary = "";
+        restartedCore = false;
+        string stagingPath = Path.Combine(ConfigDir, ".runtime.staging.tmp");
+        try {
+            string portsYaml = ReadOverridePartText("ports");
+            string dnsYaml = ReadActiveOverridePartText("dns");
+            string snifferYaml = ReadActiveOverridePartText("sniffer");
+            string hostsYaml = ReadActiveOverridePartText("hosts");
+            string rulesYaml = ReadActiveOverridePartText("rules");
+
+            for (int i = 0; i < partNamesToUpdate.Length; i++) {
+                string part = (partNamesToUpdate[i] ?? "").Trim().ToLowerInvariant();
+                string val = YamlMergeEngine.StripBom(newContents[i] ?? "");
+                YamlMergeEngine.ValidateOverridePart(part, val);
+                if (part == "ports") portsYaml = val;
+                else if (part == "dns") dnsYaml = val;
+                else if (part == "sniffer") snifferYaml = val;
+                else if (part == "hosts") hostsYaml = val;
+                else if (part == "rules") rulesYaml = val;
+            }
+
+            string basePath = GetActiveBaseConfigPath();
+            if (!File.Exists(basePath) && string.Equals(basePath, NativeConfigPath, StringComparison.OrdinalIgnoreCase) && File.Exists(ConfigPath)) {
+                basePath = ConfigPath;
+            }
+
+            string oldEffPath = GetEffectiveReadableConfigPath();
+            string oldEffRaw = File.Exists(oldEffPath) ? File.ReadAllText(oldEffPath, Encoding.UTF8) : "";
+            string oldCtrl = ExtractExternalControllerFromYaml(oldEffRaw);
+            if (string.IsNullOrEmpty(oldCtrl)) oldCtrl = "127.0.0.1:9090";
+            string oldSecret = ExtractSecretFromYaml(oldEffRaw);
+            int oldMixed = ExtractTopLevelIntScalar(oldEffRaw, "mixed-port");
+            if (oldMixed <= 0) oldMixed = ExtractTopLevelIntScalar(oldEffRaw, "port");
+            if (oldMixed <= 0) oldMixed = 7890;
+
+            string newEffRaw = "";
+            string mergedYaml = "";
+            bool hasEffectiveForActive = false;
+            if (File.Exists(basePath)) {
+                if (!BuildRuntimeFromParts(basePath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, out mergedYaml, out errorSummary, out hasEffectiveForActive)) {
+                    return false;
+                }
+                if (hasEffectiveForActive) {
+                    WriteTextAtomicUtf8NoBom(stagingPath, mergedYaml);
+                    string testErr;
+                    if (!TestYamlConfigWithCore(stagingPath, out testErr)) {
+                        errorSummary = "内核校验未通过，未保存修改：\nCore validation failed (changes not saved):\n\n" + testErr;
+                        return false;
+                    }
+                    newEffRaw = mergedYaml;
+                } else {
+                    newEffRaw = File.ReadAllText(basePath, Encoding.UTF8);
+                }
+            }
+
+            string newCtrl = string.IsNullOrEmpty(newEffRaw) ? oldCtrl : ExtractExternalControllerFromYaml(newEffRaw);
+            if (string.IsNullOrEmpty(newCtrl)) newCtrl = "127.0.0.1:9090";
+            string newSecret = string.IsNullOrEmpty(newEffRaw) ? oldSecret : ExtractSecretFromYaml(newEffRaw);
+            int newMixed = string.IsNullOrEmpty(newEffRaw) ? oldMixed : ExtractTopLevelIntScalar(newEffRaw, "mixed-port");
+            if (newMixed <= 0 && !string.IsNullOrEmpty(newEffRaw)) newMixed = ExtractTopLevelIntScalar(newEffRaw, "port");
+            if (newMixed <= 0) newMixed = 7890;
+
+            bool isRunning = IsCoreRunning();
+            bool controllerChanged = !string.Equals(oldCtrl.Trim(), newCtrl.Trim(), StringComparison.OrdinalIgnoreCase);
+            bool secretChanged = !string.Equals(oldSecret, newSecret, StringComparison.Ordinal);
+            bool mixedPortChanged = (oldMixed != newMixed);
+            bool needsRestart = isRunning && (controllerChanged || secretChanged);
+
+            if (needsRestart) {
+                StopCoreProcess(true);
+                Thread.Sleep(150);
+            }
+
+            for (int i = 0; i < partNamesToUpdate.Length; i++) {
+                string part = (partNamesToUpdate[i] ?? "").Trim().ToLowerInvariant();
+                string val = YamlMergeEngine.StripBom(newContents[i] ?? "");
+                string targetPath = GetOverridePartPath(part);
+                if (YamlMergeEngine.HasEffectiveOverrideContent(val)) {
+                    WriteTextAtomicUtf8NoBom(targetPath, val.TrimEnd('\r', '\n') + YamlMergeEngine.DetectLineEnding(val));
+                } else {
+                    try { if (File.Exists(targetPath)) File.Delete(targetPath); } catch {}
+                }
+            }
+
+            // Saving or clearing a block automatically clears its disabled flag.
+            HashSet<string> disabledSet = GetDisabledOverrideParts();
+            bool disabledChanged = false;
+            for (int i = 0; i < partNamesToUpdate.Length; i++) {
+                string part = (partNamesToUpdate[i] ?? "").Trim().ToLowerInvariant();
+                if (IsBlockOverridePart(part) && disabledSet.Remove(part)) {
+                    disabledChanged = true;
+                }
+            }
+            if (disabledChanged) {
+                SaveDisabledOverrideParts(disabledSet);
+            }
+
+            if (hasEffectiveForActive && File.Exists(stagingPath)) {
+                WriteTextAtomicUtf8NoBom(RuntimeConfigPath, mergedYaml);
+            } else {
+                try { if (File.Exists(RuntimeConfigPath)) File.Delete(RuntimeConfigPath); } catch {}
+            }
+
+            InvalidateSecretCache();
+
+            if (needsRestart) {
+                restartedCore = true;
+                string startErr;
+                if (!StartCoreProcess(out startErr)) {
+                    errorSummary = "配置已保存，但重启核心失败：\nOverride saved, but restarting core failed:\n\n" + startErr;
+                    return false;
+                }
+                return true;
+            }
+
+            if (isRunning && File.Exists(basePath)) {
+                string reloadTarget = hasEffectiveForActive && File.Exists(RuntimeConfigPath) ? RuntimeConfigPath : basePath;
+                string reloadErr;
+                if (!ReloadCoreConfig(reloadTarget, out reloadErr, true)) {
+                    if (!string.IsNullOrEmpty(reloadErr) &&
+                        (reloadErr.IndexOf("401", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         reloadErr.IndexOf("unauthorized", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        StopCoreProcess(true);
+                        Thread.Sleep(150);
+                        restartedCore = true;
+                        string startErr;
+                        if (!StartCoreProcess(out startErr)) {
+                            errorSummary = "配置已保存，但重启核心失败：\nOverride saved, but restarting core failed:\n\n" + startErr;
+                            return false;
+                        }
+                        return true;
+                    }
+                    errorSummary = "配置已保存，但热重载失败：\nOverride saved, but hot reload failed:\n\n" + reloadErr;
+                    return false;
+                }
+                if (mixedPortChanged && !GetRealTunStatus()) {
+                    SetSystemProxy(true);
+                }
+            }
+            return true;
+        } catch (YamlParseException yex) {
+            errorSummary = "覆写配置语法错误：\nOverride YAML syntax error:\n" + yex.Message;
+            return false;
+        } catch (Exception ex) {
+            AppLogger.Error("PersistPartAndApply", ex);
+            errorSummary = ex.Message;
+            return false;
+        } finally {
+            try { if (File.Exists(stagingPath)) File.Delete(stagingPath); } catch {}
+        }
+    }
+
+    public static bool ApplyOverridePartAndReload(string partName, string newPartContent, out string errorSummary, out bool restartedCore) {
+        return PersistPartAndApply(new string[] { partName }, new string[] { newPartContent ?? "" }, out errorSummary, out restartedCore);
+    }
+
+    public static bool SetOverridePartEnabledAndReload(string partName, bool enabled, out string errorSummary, out bool restartedCore) {
+        errorSummary = "";
+        restartedCore = false;
+        string part = (partName ?? "").Trim().ToLowerInvariant();
+        if (!IsBlockOverridePart(part)) {
+            errorSummary = "仅支持切换 DNS / Sniffer / Hosts / Rules 块开关。\nOnly block override sections can be toggled.";
+            return false;
+        }
+        if (enabled && !HasOverridePart(part)) {
+            errorSummary = "该配置块尚未保存自定义内容。\nNo saved override found for this section.";
+            return false;
+        }
+
+        string stagingPath = Path.Combine(ConfigDir, ".runtime.staging.tmp");
+        try {
+            string portsYaml = ReadOverridePartText("ports");
+            string dnsYaml = (part == "dns") ? (enabled ? ReadOverridePartText("dns") : "") : ReadActiveOverridePartText("dns");
+            string snifferYaml = (part == "sniffer") ? (enabled ? ReadOverridePartText("sniffer") : "") : ReadActiveOverridePartText("sniffer");
+            string hostsYaml = (part == "hosts") ? (enabled ? ReadOverridePartText("hosts") : "") : ReadActiveOverridePartText("hosts");
+            string rulesYaml = (part == "rules") ? (enabled ? ReadOverridePartText("rules") : "") : ReadActiveOverridePartText("rules");
+
+            string basePath = GetActiveBaseConfigPath();
+            if (!File.Exists(basePath) && string.Equals(basePath, NativeConfigPath, StringComparison.OrdinalIgnoreCase) && File.Exists(ConfigPath)) {
+                basePath = ConfigPath;
+            }
+
+            string oldEffPath = GetEffectiveReadableConfigPath();
+            string oldEffRaw = File.Exists(oldEffPath) ? File.ReadAllText(oldEffPath, Encoding.UTF8) : "";
+            string oldCtrl = ExtractExternalControllerFromYaml(oldEffRaw);
+            if (string.IsNullOrEmpty(oldCtrl)) oldCtrl = "127.0.0.1:9090";
+            string oldSecret = ExtractSecretFromYaml(oldEffRaw);
+            int oldMixed = ExtractTopLevelIntScalar(oldEffRaw, "mixed-port");
+            if (oldMixed <= 0) oldMixed = ExtractTopLevelIntScalar(oldEffRaw, "port");
+            if (oldMixed <= 0) oldMixed = 7890;
+
+            string newEffRaw = "";
+            string mergedYaml = "";
+            bool hasEffectiveForActive = false;
+            if (File.Exists(basePath)) {
+                if (!BuildRuntimeFromParts(basePath, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, out mergedYaml, out errorSummary, out hasEffectiveForActive)) {
+                    return false;
+                }
+                if (hasEffectiveForActive) {
+                    WriteTextAtomicUtf8NoBom(stagingPath, mergedYaml);
+                    string testErr;
+                    if (!TestYamlConfigWithCore(stagingPath, out testErr)) {
+                        errorSummary = "内核校验未通过，未切换开关：\nCore validation failed (toggle not changed):\n\n" + testErr;
+                        return false;
+                    }
+                    newEffRaw = mergedYaml;
+                } else {
+                    newEffRaw = File.ReadAllText(basePath, Encoding.UTF8);
+                }
+            }
+
+            string newCtrl = string.IsNullOrEmpty(newEffRaw) ? oldCtrl : ExtractExternalControllerFromYaml(newEffRaw);
+            if (string.IsNullOrEmpty(newCtrl)) newCtrl = "127.0.0.1:9090";
+            string newSecret = string.IsNullOrEmpty(newEffRaw) ? oldSecret : ExtractSecretFromYaml(newEffRaw);
+            int newMixed = string.IsNullOrEmpty(newEffRaw) ? oldMixed : ExtractTopLevelIntScalar(newEffRaw, "mixed-port");
+            if (newMixed <= 0 && !string.IsNullOrEmpty(newEffRaw)) newMixed = ExtractTopLevelIntScalar(newEffRaw, "port");
+            if (newMixed <= 0) newMixed = 7890;
+
+            bool isRunning = IsCoreRunning();
+            bool controllerChanged = !string.Equals(oldCtrl.Trim(), newCtrl.Trim(), StringComparison.OrdinalIgnoreCase);
+            bool secretChanged = !string.Equals(oldSecret, newSecret, StringComparison.Ordinal);
+            bool mixedPortChanged = (oldMixed != newMixed);
+            bool needsRestart = isRunning && (controllerChanged || secretChanged);
+
+            if (needsRestart) {
+                StopCoreProcess(true);
+                Thread.Sleep(150);
+            }
+
+            HashSet<string> disabledSet = GetDisabledOverrideParts();
+            if (enabled) disabledSet.Remove(part);
+            else disabledSet.Add(part);
+            SaveDisabledOverrideParts(disabledSet);
+
+            if (hasEffectiveForActive && File.Exists(stagingPath)) {
+                WriteTextAtomicUtf8NoBom(RuntimeConfigPath, mergedYaml);
+            } else {
+                try { if (File.Exists(RuntimeConfigPath)) File.Delete(RuntimeConfigPath); } catch {}
+            }
+
+            InvalidateSecretCache();
+
+            if (needsRestart) {
+                restartedCore = true;
+                string startErr;
+                if (!StartCoreProcess(out startErr)) {
+                    errorSummary = "开关状态已更新，但重启核心失败：\nToggle updated, but restarting core failed:\n\n" + startErr;
+                    return false;
+                }
+                return true;
+            }
+
+            if (isRunning && File.Exists(basePath)) {
+                string reloadTarget = hasEffectiveForActive && File.Exists(RuntimeConfigPath) ? RuntimeConfigPath : basePath;
+                string reloadErr;
+                if (!ReloadCoreConfig(reloadTarget, out reloadErr, true)) {
+                    if (!string.IsNullOrEmpty(reloadErr) &&
+                        (reloadErr.IndexOf("401", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         reloadErr.IndexOf("unauthorized", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        StopCoreProcess(true);
+                        Thread.Sleep(150);
+                        restartedCore = true;
+                        string startErr;
+                        if (!StartCoreProcess(out startErr)) {
+                            errorSummary = "开关状态已更新，但重启核心失败：\nToggle updated, but restarting core failed:\n\n" + startErr;
+                            return false;
+                        }
+                        return true;
+                    }
+                    errorSummary = "开关状态已更新，但热重载失败：\nToggle updated, but hot reload failed:\n\n" + reloadErr;
+                    return false;
+                }
+                if (mixedPortChanged && !GetRealTunStatus()) {
+                    SetSystemProxy(true);
+                }
+            }
+            return true;
+        } catch (Exception ex) {
+            AppLogger.Error("SetOverridePartEnabledAndReload", ex);
+            errorSummary = ex.Message;
+            return false;
+        } finally {
+            try { if (File.Exists(stagingPath)) File.Delete(stagingPath); } catch {}
+        }
+    }
+
+    public static bool ResetBlockOverridesAndReload(out string errorSummary, out bool restartedCore) {
+        return PersistPartAndApply(
+            new string[] { "dns", "sniffer", "hosts", "rules" },
+            new string[] { "", "", "", "" },
+            out errorSummary,
+            out restartedCore);
+    }
+
     public static int GetConfiguredProxyPort() {
         try {
-            string activeCfg = (GetRunMode() == "native") ? NativeConfigPath : ConfigPath;
+            string activeCfg = GetEffectiveReadableConfigPath();
             if (File.Exists(activeCfg)) {
                 string raw = File.ReadAllText(activeCfg, Encoding.UTF8);
-                Match m = Regex.Match(raw, @"(?m)^\s*(?:mixed-port|port)\s*:\s*(\d+)");
-                if (m.Success) {
-                    int p;
-                    if (int.TryParse(m.Groups[1].Value, out p)) return p;
-                }
+                int mixed = ExtractTopLevelIntScalar(raw, "mixed-port");
+                if (mixed > 0) return mixed;
+                int plain = ExtractTopLevelIntScalar(raw, "port");
+                if (plain > 0) return plain;
             }
         } catch {}
         return 7890;
@@ -990,7 +1631,7 @@ namespace dekisugiwin.Core
 
     public static string GetConfiguredSecret() {
         try {
-            string activeCfg = (GetRunMode() == "native") ? NativeConfigPath : ConfigPath;
+            string activeCfg = GetEffectiveReadableConfigPath();
             if (!File.Exists(activeCfg)) {
                 lock (_secretCacheLock) {
                     _cachedSecretPath = "";
@@ -1026,7 +1667,7 @@ namespace dekisugiwin.Core
 
     public static int GetConfiguredControllerPort() {
         try {
-            string activeCfg = (GetRunMode() == "native") ? NativeConfigPath : ConfigPath;
+            string activeCfg = GetEffectiveReadableConfigPath();
             if (File.Exists(activeCfg)) {
                 string raw = File.ReadAllText(activeCfg, Encoding.UTF8);
                 string val = ExtractExternalControllerFromYaml(raw);
@@ -1183,6 +1824,20 @@ namespace dekisugiwin.Core
                 }
             }
 
+            string baseCfgPath = isNative ? NativeConfigPath : ConfigPath;
+            string effectiveCfgPath = baseCfgPath;
+            bool hasOverride = HasActiveOverrides();
+            if (hasOverride) {
+                string mergeErr;
+                if (!EnsureRuntimeConfigForBase(baseCfgPath, out effectiveCfgPath, out mergeErr)) {
+                    errorMessage = mergeErr + "\r\n\r\n请前往左侧【高级 / Advanced】检查或重置覆写配置。";
+                    AppLogger.Error("StartCoreProcess.OverrideMerge", errorMessage);
+                    return false;
+                }
+            } else {
+                try { if (File.Exists(RuntimeConfigPath)) File.Delete(RuntimeConfigPath); } catch {}
+            }
+
             if (!Directory.Exists(LogDir)) Directory.CreateDirectory(LogDir);
             try {
                 var dirInfo = new DirectoryInfo(LogDir);
@@ -1203,8 +1858,8 @@ namespace dekisugiwin.Core
             uint? exitedCode = null;
             try {
                 if (!IsCoreRunning()) {
-                    string args = isNative
-                        ? ("-d \"" + ConfigDir + "\" -f \"" + ConfigDir + "\\original.yaml\"")
+                    string args = (hasOverride || isNative)
+                        ? ("-d \"" + ConfigDir + "\" -f \"" + effectiveCfgPath + "\"")
                         : ("-d \"" + ConfigDir + "\"");
                     int win32Err;
                     if (!StartHiddenProcessWithLog(ClashPath, args, BaseDir, logFile, out hProc, out launchedPid, out win32Err)) {
@@ -1305,7 +1960,7 @@ namespace dekisugiwin.Core
 
     private static bool IsTunEnabledInConfigFile() {
         try {
-            string active = (GetRunMode() == "native") ? NativeConfigPath : ConfigPath;
+            string active = GetEffectiveReadableConfigPath();
             if (File.Exists(active)) {
                 string content = File.ReadAllText(active, Encoding.UTF8);
                 Match m = Regex.Match(content, @"(?m)^tun:\s*\r?\n((?:[ \t]+.*\r?\n?)*)");
@@ -1562,6 +2217,18 @@ namespace dekisugiwin.Core
         }
     }
 
+    private static bool QueryInterfaceIpv4Forwarding(int ifIndex) {
+        bool? nativeFwd = QueryIpv4ForwardingNative(ifIndex);
+        if (nativeFwd.HasValue) return nativeFwd.Value;
+
+        int code;
+        string netshOut;
+        if (RunNetshHidden("interface ipv4 show interface " + ifIndex, 2000, out code, out netshOut) && code == 0) {
+            return Regex.IsMatch(netshOut ?? "", @"(?im)^\s*(?:Forwarding|转发|轉發)\s*:\s*(?:enabled|已启用|已啟用)\b");
+        }
+        return false;
+    }
+
     /// <summary>
     /// Detects active gateway or loopback IPv4 interfaces with IPv4 forwarding enabled, which can cause Mihomo TUN loopback storms on Windows.
     /// </summary>
@@ -1609,26 +2276,101 @@ namespace dekisugiwin.Core
                 }
                 if ((!isLoopback && !hasIpv4Gateway) || ifIndex < 0 || !seenIdx.Add(ifIndex)) continue;
 
-                bool? nativeFwd = QueryIpv4ForwardingNative(ifIndex);
-                if (nativeFwd.HasValue) {
-                    if (nativeFwd.Value) {
-                        result.Add(new KeyValuePair<int, string>(ifIndex, name));
-                    }
-                    continue;
-                }
-
-                int code;
-                string netshOut;
-                if (RunNetshHidden("interface ipv4 show interface " + ifIndex, 2000, out code, out netshOut) && code == 0) {
-                    if (Regex.IsMatch(netshOut ?? "", @"(?im)^\s*(?:Forwarding|转发|轉發)\s*:\s*(?:enabled|已启用|已啟用)\b")) {
-                        result.Add(new KeyValuePair<int, string>(ifIndex, name));
-                    }
+                if (QueryInterfaceIpv4Forwarding(ifIndex)) {
+                    result.Add(new KeyValuePair<int, string>(ifIndex, name));
                 }
             }
         } catch (Exception ex) {
             AppLogger.Error("DetectConflictingIpv4ForwardingInterfaces", ex);
         }
         return result;
+    }
+
+    /// <summary>
+    /// Detects all IPv4 interfaces (both Up and Down) with IPv4 forwarding enabled, excluding virtual tunnel adapters (Meta/vgate*/utun*).
+    /// </summary>
+    public static List<KeyValuePair<int, string>> DetectAllIpv4ForwardingInterfaces() {
+        var result = new List<KeyValuePair<int, string>>();
+        var seenIdx = new HashSet<int>();
+        try {
+            NetworkInterface[] nics = NetworkInterface.GetAllNetworkInterfaces();
+            for (int i = 0; i < nics.Length; i++) {
+                NetworkInterface ni = nics[i];
+                if (ni == null) continue;
+                string name = (ni.Name ?? "").Trim();
+                if (string.IsNullOrEmpty(name)) continue;
+                if (name.Equals("Meta", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("vgate", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("utun", StringComparison.OrdinalIgnoreCase)) {
+                    continue;
+                }
+                int ifIndex = -1;
+                try {
+                    if (!ni.Supports(NetworkInterfaceComponent.IPv4)) continue;
+                    IPInterfaceProperties ipProps = ni.GetIPProperties();
+                    if (ipProps == null) continue;
+                    IPv4InterfaceProperties v4Props = ipProps.GetIPv4Properties();
+                    if (v4Props == null) continue;
+                    ifIndex = v4Props.Index;
+                } catch {
+                    continue;
+                }
+                if (ifIndex < 0 || !seenIdx.Add(ifIndex)) continue;
+
+                if (QueryInterfaceIpv4Forwarding(ifIndex)) {
+                    result.Add(new KeyValuePair<int, string>(ifIndex, name));
+                }
+            }
+        } catch (Exception ex) {
+            AppLogger.Error("DetectAllIpv4ForwardingInterfaces", ex);
+        }
+        return result;
+    }
+
+    public static void RepairNetworkConflicts(bool disableForwarding, out string summary, out bool hadError) {
+        hadError = false;
+        var lines = new List<string>();
+        try {
+            if (disableForwarding) {
+                List<KeyValuePair<int, string>> fwdIfs = DetectConflictingIpv4ForwardingInterfaces();
+                if (fwdIfs.Count > 0) {
+                    string errDetail;
+                    if (DisableIpv4Forwarding(fwdIfs, out errDetail)) {
+                        var names = new List<string>();
+                        foreach (var item in fwdIfs) names.Add(item.Value + " (#" + item.Key + ")");
+                        lines.Add("• 已关闭 IPv4 转发 / Disabled IPv4 forwarding: " + string.Join(", ", names.ToArray()));
+                    } else {
+                        hadError = true;
+                        lines.Add("• 部分网卡关闭转发失败 / Failed on some adapters:\n" + errDetail);
+                    }
+                } else {
+                    lines.Add("• 未发现开启 IPv4 转发的冲突网卡 / No forwarding-enabled adapters found");
+                }
+            }
+
+            FlushDns();
+            lines.Add("• 已刷新系统 DNS 缓存 / Flushed system DNS cache");
+
+            if (IsCoreRunning()) {
+                int cPort = GetConfiguredControllerPort();
+                CoreApiHelper.CloseAllConnections(cPort.ToString(), 2000);
+                lines.Add("• 已断开旧有活动连接 / Closed existing active connections");
+
+                bool tun = GetRealTunStatus();
+                SetSystemProxy(!tun);
+                lines.Add(tun
+                    ? "• 当前为 TUN 模式，已确保系统代理关闭 / TUN active, system proxy ensured off"
+                    : "• 已重新校准系统代理与局域网绕过规则 / Recalibrated system proxy & bypass list");
+            } else {
+                HealOrphanSystemProxy();
+                lines.Add("• 核心未运行，已检查并清理残留系统代理 / Core stopped, checked orphan system proxy");
+            }
+        } catch (Exception ex) {
+            hadError = true;
+            AppLogger.Error("RepairNetworkConflicts", ex);
+            lines.Add("• 修复异常 / Error: " + ex.Message);
+        }
+        summary = string.Join("\n", lines.ToArray());
     }
 
     /// <summary>
@@ -1665,8 +2407,22 @@ namespace dekisugiwin.Core
             error = "Core process clash-amd64 is not running";
             return false;
         }
+        string targetPath = path;
+        bool isBaseTarget = string.IsNullOrEmpty(path)
+            || string.Equals(path, ConfigPath, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, NativeConfigPath, StringComparison.OrdinalIgnoreCase);
+        if (isBaseTarget && HasActiveOverrides()) {
+            string baseCfg = string.IsNullOrEmpty(path) ? GetActiveBaseConfigPath() : path;
+            string effPath;
+            string mergeErr;
+            if (!EnsureRuntimeConfigForBase(baseCfg, out effPath, out mergeErr)) {
+                error = mergeErr;
+                return false;
+            }
+            targetPath = effPath;
+        }
         int cPort = GetConfiguredControllerPort();
-        return CoreApiHelper.ReloadConfig(path, out error, cPort.ToString(), force);
+        return CoreApiHelper.ReloadConfig(targetPath, out error, cPort.ToString(), force);
     }
 
     public static bool SetCoreTun(bool enable) {

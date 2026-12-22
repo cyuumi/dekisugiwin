@@ -900,6 +900,11 @@ namespace dekisugiwin.Core
                     if (!string.IsNullOrWhiteSpace(newContent))
                     {
                         File.WriteAllText(localConfigPath, newContent, new UTF8Encoding(false));
+                        string staleRuntime = Path.Combine(configDir, "runtime.yaml");
+                        if (File.Exists(staleRuntime))
+                        {
+                            try { File.Delete(staleRuntime); } catch { }
+                        }
                     }
                 }
                 catch { }
@@ -920,7 +925,10 @@ namespace dekisugiwin.Core
                     || relFile.Equals("dekisugiwin_cs.exe", StringComparison.OrdinalIgnoreCase)
                     || relFile.Equals(@"config\config.yaml", StringComparison.OrdinalIgnoreCase)
                     || relFile.Equals(@"config\settings.xml", StringComparison.OrdinalIgnoreCase)
-                    || relFile.Equals(@"config\original.yaml", StringComparison.OrdinalIgnoreCase))
+                    || relFile.Equals(@"config\original.yaml", StringComparison.OrdinalIgnoreCase)
+                    || relFile.Equals(@"config\override.yaml", StringComparison.OrdinalIgnoreCase)
+                    || relFile.StartsWith(@"config\overrides\", StringComparison.OrdinalIgnoreCase)
+                    || relFile.Equals(@"config\runtime.yaml", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }

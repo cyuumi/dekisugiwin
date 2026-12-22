@@ -35,6 +35,16 @@ namespace dekisugiwin.Core
             get { return Path.Combine(AppBaseDir, @"config\original.yaml"); }
         }
 
+        public static string OverridesDir
+        {
+            get { return Path.Combine(AppBaseDir, @"config\overrides"); }
+        }
+
+        public static string RuntimeYamlPath
+        {
+            get { return Path.Combine(AppBaseDir, @"config\runtime.yaml"); }
+        }
+
         public static string GetActiveConfigPath(string runMode)
         {
             return (string.Equals(runMode, "native", StringComparison.OrdinalIgnoreCase))

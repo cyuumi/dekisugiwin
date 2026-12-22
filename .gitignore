@@ -28,6 +28,10 @@
 /config/settings.xml
 /config/original.yaml
 /config/original*.yaml
+/config/override.yaml
+/config/overrides/
+/config/runtime.yaml
+/config/runtime*.yaml
 /config/cache.db
 /config/*.db
 /config/log/

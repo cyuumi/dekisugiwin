@@ -19,11 +19,13 @@ namespace dekisugiwin.UI
         private CompositedPanel _pnlSidebar;
         private NavRailButton _btnNavDashboard;
         private NavRailButton _btnNavNodes;
+        private NavRailButton _btnNavSettings;
         private NavRailButton _btnNavWebUi;
         private NavRailButton _btnNavUpdate;
 
         private DashboardView _viewDashboard;
         private NodesView _viewNodes;
+        private SettingsView _viewSettings;
 
         private System.Windows.Forms.Timer _statusTimer;
         private System.Windows.Forms.Timer _checkEventTimer;
@@ -56,6 +58,7 @@ namespace dekisugiwin.UI
 
         private const string SvgDashboard = @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""1em"" height=""1em"" viewBox=""0 0 24 24""><path fill=""none"" stroke=""{COLOR}"" stroke-linecap=""round"" stroke-linejoin=""round"" stroke-width=""2"" d=""M2 5a2 2 0 0 1 2-2h6v18H4a2 2 0 0 1-2-2zm12-2h6a2 2 0 0 1 2 2v5h-8zm0 11h8v5a2 2 0 0 1-2 2h-6z""/></svg>";
         private const string SvgNodes = @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""1em"" height=""1em"" viewBox=""0 0 36 36""><path fill=""{COLOR}"" d=""M10.5 34.29L2 29.39v-9.81l8.5-4.9l8.5 4.9v9.81ZM4 28.23L10.5 32l6.5-3.77v-7.49L10.5 17L4 20.74Z""/><path fill=""{COLOR}"" d=""m25.5 34.29l-8.5-4.9v-9.81l8.5-4.9l8.5 4.9v9.81ZM19 28.23L25.5 32l6.5-3.77v-7.49L25.5 17L19 20.74Z""/><path fill=""{COLOR}"" d=""m18 21.32l-8.5-4.9V6.61l8.5-4.9l8.5 4.9v9.81Zm-6.5-6.06L18 19l6.5-3.75V7.77L18 4l-6.5 3.77Z""/><path fill=""none"" d=""M0 0h36v36H0z""/></svg>";
+        private const string SvgSettings = @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""1em"" height=""1em"" viewBox=""0 0 24 24""><path fill=""none"" stroke=""{COLOR}"" stroke-linecap=""round"" stroke-linejoin=""round"" stroke-width=""2"" d=""M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37c1 .608 2.296.07 2.572-1.065""/><path fill=""none"" stroke=""{COLOR}"" stroke-linecap=""round"" stroke-linejoin=""round"" stroke-width=""2"" d=""M9 12a3 3 0 1 0 6 0a3 3 0 0 0-6 0""/></svg>";
         private const string SvgWebUI = @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""1em"" height=""1em"" viewBox=""0 0 24 24""><path fill=""none"" stroke=""{COLOR}"" stroke-linecap=""round"" stroke-linejoin=""round"" stroke-width=""2"" d=""M12 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6m-7 1l9-9m-5 0h5v5""/></svg>";
         private const string SvgUpdate = @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""1em"" height=""1em"" viewBox=""0 0 24 24""><path fill=""none"" stroke=""{COLOR}"" stroke-linecap=""round"" stroke-linejoin=""round"" stroke-width=""2"" d=""M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4m-4 4a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4""/></svg>";
 
@@ -227,6 +230,23 @@ namespace dekisugiwin.UI
             _btnNavNodes.Click += (s, e) => SwitchNav(1);
             _pnlSidebar.Controls.Add(_btnNavNodes);
 
+            _btnNavSettings = new NavRailButton
+            {
+                Location = new Point(6, 142),
+                Size = new Size(48, 60),
+                IconSvgTemplate = SvgSettings,
+                IconSize = 21,
+                Title = "高级",
+                SubTitle = "Advanced",
+                ActiveColor = Theme.ColorPrimary,
+                NormalColor = Theme.ColorTextDisabled,
+                ActiveBgColor = Theme.ColorStop,
+                Active = false,
+                IsActionOnly = false
+            };
+            _btnNavSettings.Click += (s, e) => SwitchNav(2);
+            _pnlSidebar.Controls.Add(_btnNavSettings);
+
             _btnNavWebUi = new NavRailButton
             {
                 Location = new Point(6, 230),
@@ -274,6 +294,10 @@ namespace dekisugiwin.UI
                 {
                     _viewNodes.RefreshData();
                 }
+                if (_viewSettings != null && _viewSettings.Visible)
+                {
+                    _viewSettings.RefreshView();
+                }
             };
             this.Controls.Add(_viewDashboard);
 
@@ -284,6 +308,29 @@ namespace dekisugiwin.UI
                 Visible = false
             };
             this.Controls.Add(_viewNodes);
+
+            _viewSettings = new SettingsView
+            {
+                Location = new Point(60, 0),
+                Size = new Size(760, 366),
+                Visible = false
+            };
+            _viewSettings.SettingsApplied += (s, e) =>
+            {
+                try { ProxyPreloadHelper.ResetAllCache(); } catch { }
+                _lastPreloadVersion = ProxyPreloadHelper.GetPreloadVersion();
+                try { _viewDashboard.InvalidatePortCache(); } catch { }
+                try { _viewDashboard.SyncAllSystemToggles(); } catch { }
+                _viewNodes.ResetViews();
+                UpdateStatusMetrics();
+                if (CoreLifecycleEngine.IsCoreRunning())
+                {
+                    int port = CoreLifecycleEngine.GetConfiguredControllerPort();
+                    string baseUrl = "http://127.0.0.1:" + (port > 0 ? port : 9090);
+                    try { ProxyPreloadHelper.StartPreload(baseUrl); } catch { }
+                }
+            };
+            this.Controls.Add(_viewSettings);
         }
 
         private void BindWindowEvents()
@@ -352,20 +399,34 @@ namespace dekisugiwin.UI
 
             _btnNavDashboard.Active = (index == 0);
             _btnNavNodes.Active = (index == 1);
+            if (_btnNavSettings != null) _btnNavSettings.Active = (index == 2);
 
             if (index == 0)
             {
                 _viewNodes.Visible = false;
+                if (_viewSettings != null) _viewSettings.Visible = false;
                 _viewDashboard.Visible = true;
                 _viewDashboard.BringToFront();
                 _viewDashboard.PollLiveStateAsync();
             }
-            else
+            else if (index == 1)
             {
                 _viewDashboard.Visible = false;
+                if (_viewSettings != null) _viewSettings.Visible = false;
                 _viewNodes.Visible = true;
                 _viewNodes.BringToFront();
                 _viewNodes.RefreshData();
+            }
+            else
+            {
+                _viewDashboard.Visible = false;
+                _viewNodes.Visible = false;
+                if (_viewSettings != null)
+                {
+                    _viewSettings.Visible = true;
+                    _viewSettings.BringToFront();
+                    _viewSettings.RefreshView();
+                }
             }
         }
 
@@ -792,6 +853,10 @@ namespace dekisugiwin.UI
             if (_viewNodes != null && _viewNodes.Visible && CoreLifecycleEngine.IsCoreRunning())
             {
                 try { _viewNodes.RefreshData(); } catch { }
+            }
+            if (_viewSettings != null && _viewSettings.Visible)
+            {
+                try { _viewSettings.RefreshView(); } catch { }
             }
             if (!this.ShowInTaskbar)
             {

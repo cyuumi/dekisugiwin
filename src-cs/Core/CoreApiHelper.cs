@@ -227,6 +227,40 @@ public class CoreApiHelper {
                 }
             } catch { return ""; }
         }
+        public static string HttpGetWithStatus(string url, int timeout, out int statusCode, out string errorMsg, string secret = "") {
+            statusCode = 0;
+            errorMsg = "";
+            try {
+                var req = CreateLocalRequest(url, "GET", timeout, secret);
+                using (var resp = (HttpWebResponse)req.GetResponse()) {
+                    statusCode = (int)resp.StatusCode;
+                    using (var stream = resp.GetResponseStream())
+                    using (var reader = new StreamReader(stream, Encoding.UTF8)) {
+                        return reader.ReadToEnd();
+                    }
+                }
+            } catch (WebException wex) {
+                if (wex.Response != null) {
+                    try {
+                        using (var resp = (HttpWebResponse)wex.Response) {
+                            statusCode = (int)resp.StatusCode;
+                            using (var stream = resp.GetResponseStream())
+                            using (var rdr = new StreamReader(stream, Encoding.UTF8)) {
+                                errorMsg = ExtractJsonMessage(rdr.ReadToEnd());
+                            }
+                        }
+                    } catch {
+                        errorMsg = wex.Message;
+                    }
+                } else {
+                    errorMsg = wex.Status == WebExceptionStatus.Timeout ? "Timeout" : wex.Message;
+                }
+                return "";
+            } catch (Exception ex) {
+                errorMsg = ex.Message;
+                return "";
+            }
+        }
         public static bool HttpPutJson(string url, string json, int timeout = 3000, string secret = "") {
             return HttpSendJson(url, "PUT", json, timeout, secret);
         }

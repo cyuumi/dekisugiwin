@@ -213,6 +213,32 @@ namespace dekisugiwin.UI.Views
                             File.WriteAllText(activeCfg, newCfg, new UTF8Encoding(false));
                         }
                     }
+
+                    if (CoreLifecycleEngine.HasActiveOverrides() && File.Exists(CoreLifecycleEngine.RuntimeConfigPath))
+                    {
+                        string rtRaw = File.ReadAllText(CoreLifecycleEngine.RuntimeConfigPath, Encoding.UTF8);
+                        string rtNew = rtRaw;
+                        if (Regex.IsMatch(rtRaw, @"(?m)^mode\s*:"))
+                        {
+                            rtNew = new Regex(@"(?m)^mode\s*:\s*[^\r\n]*").Replace(rtRaw, "mode: " + targetMode, 1);
+                        }
+                        else
+                        {
+                            Match mAllow = Regex.Match(rtRaw, @"(?m)^allow-lan\s*:\s*[^\r\n]*\r?\n");
+                            if (mAllow.Success)
+                            {
+                                rtNew = rtRaw.Replace(mAllow.Value, mAllow.Value + "mode: " + targetMode + "\r\n");
+                            }
+                            else
+                            {
+                                rtNew = "mode: " + targetMode + "\r\n" + rtRaw;
+                            }
+                        }
+                        if (!string.Equals(rtNew, rtRaw, StringComparison.Ordinal))
+                        {
+                            File.WriteAllText(CoreLifecycleEngine.RuntimeConfigPath, rtNew, new UTF8Encoding(false));
+                        }
+                    }
                 }
                 catch { }
             });
@@ -365,7 +391,8 @@ namespace dekisugiwin.UI.Views
                 TabBtnGroups.Badge = "";
                 TabBtnProviders.Badge = "";
 
-                if (PnlSubGroups != null && PnlSubGroups.Controls.Count == 1 && PnlSubGroups.Controls[0] is Label)
+                if (PnlSubGroups != null && PnlSubGroups.Controls.Count == 1 && PnlSubGroups.Controls[0] is Label &&
+                    string.Equals(PnlSubGroups.Controls[0].Tag as string, "core_stopped", StringComparison.Ordinal))
                 {
                     PnlSubGroups.Location = new Point(16, 16);
                     PnlSubGroups.Size = new Size(728, 340);
@@ -385,6 +412,7 @@ namespace dekisugiwin.UI.Views
 
                 Label lbl = new Label
                 {
+                    Tag = "core_stopped",
                     Text = "● Core service is not running\nPlease start the proxy service on [Panel] before managing nodes",
                     Font = DpiFont.Get("Microsoft YaHei UI", 10.5f, FontStyle.Bold),
                     ForeColor = Theme.ColorTextDisabled,
@@ -439,7 +467,9 @@ namespace dekisugiwin.UI.Views
                     }
                 }
 
-                string proxiesJson = CoreApiHelper.HttpGet(_baseUrl + "/proxies", 3000);
+                int proxiesStatus;
+                string proxiesErr;
+                string proxiesJson = CoreApiHelper.HttpGetWithStatus(_baseUrl + "/proxies", 3000, out proxiesStatus, out proxiesErr);
                 if (!string.IsNullOrEmpty(proxiesJson))
                 {
                     ProxyPreloadHelper.CachedProxiesJson = proxiesJson;
@@ -470,6 +500,10 @@ namespace dekisugiwin.UI.Views
                             }
                             TriggerAutoProxyDelayTest(false);
                         }
+                        else if (!_groupsRendered && CoreLifecycleEngine.IsCoreRunning())
+                        {
+                            ShowApiErrorPlaceholder(proxiesStatus, proxiesErr);
+                        }
                         if (!isNative && !string.IsNullOrEmpty(providersJson))
                         {
                             if (_providersRendered && PnlSubProviders != null && PnlSubProviders.Controls.Count > 0)
@@ -485,6 +519,33 @@ namespace dekisugiwin.UI.Views
                 }
                 catch { }
             });
+        }
+
+        private void ShowApiErrorPlaceholder(int statusCode, string errorMsg)
+        {
+            if (PnlSubGroups == null) return;
+            Win32.SafeClearControls(PnlSubGroups);
+            string text;
+            if (statusCode == 401)
+            {
+                text = "● 控制接口鉴权失败（HTTP 401）：运行中核心的 Secret 与当前配置不一致\n请前往 [面板] 重启核心，或在 [高级] 中检查 Secret\nController authentication failed (HTTP 401). Please restart core on [Panel] or check Secret in [Advanced].";
+            }
+            else
+            {
+                string codeTag = statusCode > 0 ? (" [HTTP " + statusCode + "]") : "";
+                string detail = !string.IsNullOrEmpty(errorMsg) ? ("\n" + errorMsg) : "";
+                text = "● 无法连接控制接口 " + _baseUrl + codeTag + "\n请等待内核初始化完成，或在 [面板] 重启核心\nUnable to reach controller API at " + _baseUrl + codeTag + "." + detail;
+            }
+            Label lbl = new Label
+            {
+                Tag = "api_error",
+                Text = text,
+                Font = DpiFont.Get("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
+                ForeColor = Theme.ColorTextDisabled,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Dock = DockStyle.Fill
+            };
+            PnlSubGroups.Controls.Add(lbl);
         }
 
         private void RefreshProvidersOnly()
@@ -533,9 +594,7 @@ namespace dekisugiwin.UI.Views
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                string cfg = string.Equals(ConfigManager.GetRunMode(), "native", StringComparison.OrdinalIgnoreCase)
-                    ? ConfigManager.OriginalYamlPath
-                    : ConfigManager.ConfigYamlPath;
+                string cfg = CoreLifecycleEngine.GetActiveBaseConfigPath();
                 if (!File.Exists(cfg)) return map;
 
                 string[] lines = File.ReadAllLines(cfg, Encoding.UTF8);

@@ -175,6 +175,12 @@ namespace dekisugiwin.UI.Views
             SyncNativeSettingsFromDisk(forceOverwrite);
         }
 
+        public void InvalidatePortCache()
+        {
+            _cachedProxyPort = null;
+            _cachedWebUiPort = null;
+        }
+
         public void SyncAllSystemToggles()
         {
             if (!_uiInitialized) return;
