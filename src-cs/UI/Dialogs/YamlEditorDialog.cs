@@ -44,6 +44,8 @@ namespace dekisugiwin.UI.Dialogs
     {
         private const int WM_SETREDRAW = 0x000B;
         private const int WM_SIZE = 0x0005;
+        private const int WM_SETFOCUS = 0x0007;
+        private const int WM_KILLFOCUS = 0x0008;
         private const int WM_PAINT = 0x000F;
         private const int WM_KEYUP = 0x0101;
         private const int WM_HSCROLL = 0x0114;
@@ -1116,7 +1118,7 @@ namespace dekisugiwin.UI.Dialogs
             private void DrawPlaceholder(Graphics g)
             {
                 if (string.IsNullOrEmpty(PlaceholderText) || !string.IsNullOrEmpty(this.Text)) return;
-                Rectangle rect = new Rectangle(4, 2, Math.Max(20, this.ClientSize.Width - 8), Math.Max(18, this.ClientSize.Height - 4));
+                Rectangle rect = new Rectangle(6, 2, Math.Max(20, this.ClientSize.Width - 10), Math.Max(18, this.ClientSize.Height - 4));
                 using (Font fPh = DpiFont.Get("Microsoft YaHei UI", 8.5f, FontStyle.Regular))
                 {
                     TextRenderer.DrawText(
@@ -1127,6 +1129,12 @@ namespace dekisugiwin.UI.Dialogs
                         ColPlaceholder,
                         TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
                 }
+            }
+
+            public void EnsurePlaceholderPainted()
+            {
+                if (string.IsNullOrEmpty(PlaceholderText) || !string.IsNullOrEmpty(this.Text) || this.IsDisposed || !this.IsHandleCreated) return;
+                DrawPlaceholderToWindow();
             }
 
             private void DrawPlaceholderToWindow()
@@ -1214,13 +1222,21 @@ namespace dekisugiwin.UI.Dialogs
                         catch { }
                     }
                 }
+                else if (m.Msg == WM_SETFOCUS || m.Msg == WM_KILLFOCUS)
+                {
+                    if (this.IsHandleCreated && string.IsNullOrEmpty(this.Text) && !string.IsNullOrEmpty(PlaceholderText))
+                    {
+                        DrawPlaceholderToWindow();
+                    }
+                }
                 else if (m.Msg == WM_VSCROLL || m.Msg == WM_HSCROLL || m.Msg == WM_MOUSEWHEEL ||
                          m.Msg == WM_SIZE || m.Msg == WM_KEYUP || m.Msg == WM_LBUTTONUP)
                 {
                     RaiseViewportChanged();
-                    if (HasOverlayBadges && this.IsHandleCreated)
+                    if (this.IsHandleCreated)
                     {
-                        DrawOverlayBadgesToWindow();
+                        if (HasOverlayBadges) DrawOverlayBadgesToWindow();
+                        else if (string.IsNullOrEmpty(this.Text) && !string.IsNullOrEmpty(PlaceholderText)) DrawPlaceholderToWindow();
                     }
                 }
                 else if (m.Msg == WM_MOUSEMOVE)
@@ -2258,6 +2274,14 @@ namespace dekisugiwin.UI.Dialogs
             }
         }
 
+        public void RefreshPlaceholder()
+        {
+            if (_editor == null || _editor.IsDisposed || !_editor.IsHandleCreated) return;
+            _editor.Invalidate();
+            _editor.Update();
+            _editor.EnsurePlaceholderPainted();
+        }
+
         public void InitializeWithContent(string initialText)
         {
             string normalized = YamlEditorDialog.NormalizeToLf(initialText);
@@ -2277,6 +2301,7 @@ namespace dekisugiwin.UI.Dialogs
                 if (_editor.IsHandleCreated)
                 {
                     YamlEditorDialog.SetEditorRedraw(_editor.Handle, true);
+                    _editor.Invalidate();
                 }
                 _isProgrammaticEdit = prevProg;
             }

@@ -35,73 +35,6 @@ namespace dekisugiwin.UI.Dialogs
             return path;
         }
 
-        private sealed class StatusPillBadge : Control
-        {
-            private bool _active = false;
-            private string _labelText = "";
-            private Font _font;
-
-            public bool Active
-            {
-                get { return _active; }
-                set { if (_active != value) { _active = value; this.Invalidate(); } }
-            }
-
-            public string LabelText
-            {
-                get { return _labelText; }
-                set { string n = value ?? ""; if (_labelText != n) { _labelText = n; this.Invalidate(); } }
-            }
-
-            public StatusPillBadge()
-            {
-                this.SetStyle(
-                    ControlStyles.OptimizedDoubleBuffer |
-                    ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.UserPaint |
-                    ControlStyles.ResizeRedraw,
-                    true);
-                this.UpdateStyles();
-                _font = DpiFont.Get("Microsoft YaHei UI", 8.0f, FontStyle.Bold);
-                this.Size = new Size(192, 28);
-            }
-
-            protected override void Dispose(bool disposing)
-            {
-                if (disposing && _font != null) { try { _font.Dispose(); } catch { } _font = null; }
-                base.Dispose(disposing);
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                Color parentBg = (this.Parent != null) ? this.Parent.BackColor : Theme.ColorBg;
-                g.Clear(parentBg);
-
-                Color bg = _active ? ColBadgeRelayBg : ColBadgeIdleBg;
-                Color bd = _active ? ColBadgeRelayBorder : ColBadgeIdleBorder;
-                Color fg = _active ? ColBadgeRelayText : ColMutedText;
-
-                RectangleF r = new RectangleF(0.5f, 0.5f, this.Width - 2f, this.Height - 2f);
-                using (GraphicsPath p = CreateRoundedRect(r, r.Height / 2f))
-                using (SolidBrush br = new SolidBrush(bg))
-                using (Pen pn = new Pen(bd, 1f))
-                {
-                    g.FillPath(br, p);
-                    g.DrawPath(pn, p);
-                }
-
-                TextRenderer.DrawText(
-                    g,
-                    _labelText,
-                    _font,
-                    new Rectangle(6, 0, this.Width - 12, this.Height),
-                    fg,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-            }
-        }
-
         private sealed class CardEnableToggle : Control
         {
             private bool _checked = true;
@@ -609,7 +542,8 @@ namespace dekisugiwin.UI.Dialogs
                 Label lblHeader = new Label
                 {
                     Location = new Point(16, 8),
-                    Size = new Size(380, 22),
+                    Size = new Size(720, 22),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                     Font = fontTitle,
                     ForeColor = Theme.ColorText,
                     Text = "🔗 自定义与链式节点"
@@ -619,21 +553,14 @@ namespace dekisugiwin.UI.Dialogs
                 Label lblSubHeader = new Label
                 {
                     Location = new Point(18, 30),
-                    Size = new Size(380, 18),
+                    Size = new Size(720, 18),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                     Font = fontSub,
                     ForeColor = ColMutedText,
                     UseMnemonic = false,
                     Text = "Custom Single Nodes & Chain Relay Manager"
                 };
                 pnlTop.Controls.Add(lblSubHeader);
-
-                StatusPillBadge badgeRelay = new StatusPillBadge
-                {
-                    Location = new Point(760 - 16 - 196, 13),
-                    Size = new Size(196, 28),
-                    Anchor = AnchorStyles.Top | AnchorStyles.Right
-                };
-                pnlTop.Controls.Add(badgeRelay);
 
                 // Bottom bar
                 Panel pnlBottom = new Panel
@@ -815,16 +742,6 @@ namespace dekisugiwin.UI.Dialogs
                     else
                     {
                         lblListSummary.Text = "Active " + enabledCount + "/" + total + " · Relay " + activeRelay;
-                    }
-                    if (activeRelay > 0)
-                    {
-                        badgeRelay.Active = true;
-                        badgeRelay.LabelText = "Chain-Relay Active (" + activeRelay + ")";
-                    }
-                    else
-                    {
-                        badgeRelay.Active = false;
-                        badgeRelay.LabelText = "No Chain-Relay";
                     }
                 };
 
@@ -1070,6 +987,13 @@ namespace dekisugiwin.UI.Dialogs
                         dlg.Activate();
                         txtImport.InitializeWithContent("");
                         rebuildCards();
+                        dlg.BeginInvoke((MethodInvoker)delegate
+                        {
+                            if (!dlg.IsDisposed)
+                            {
+                                txtImport.RefreshPlaceholder();
+                            }
+                        });
                     }
                     catch { }
                 };
