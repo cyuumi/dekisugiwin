@@ -392,15 +392,18 @@ namespace dekisugiwin.UI.Dialogs
                     g.DrawLine(div, 10, 45, this.Width - 10, 45);
                 }
 
-                int textMaxW = Math.Max(40, this.Width - 20);
-                string titleText = _entry.Name ?? "";
+                int textMaxW = Math.Max(30, this.Width - 39);
+                BadgeKind bKind = NodeBadgeHelper.DetectKind(_entry.Name, _entry.Type);
+                NodeBadgeHelper.DrawBadge(g, 10f, 9f, 14f, bKind);
+                string titleText = NodeBadgeHelper.CleanNodeName(_entry.Name);
+                if (string.IsNullOrEmpty(titleText)) titleText = _entry.Name ?? "";
                 TextRenderer.DrawText(
                     g,
                     titleText,
                     _fontTitle,
-                    new Rectangle(10, 7, textMaxW, 18),
+                    new Rectangle(29, 7, textMaxW, 18),
                     Theme.ColorText,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
 
                 string endpoint = string.IsNullOrEmpty(_entry.Server)
                     ? (_entry.Type ?? "").ToUpperInvariant()
@@ -409,7 +412,7 @@ namespace dekisugiwin.UI.Dialogs
                     g,
                     endpoint,
                     _fontMeta,
-                    new Rectangle(10, 26, textMaxW, 15),
+                    new Rectangle(10, 26, Math.Max(40, this.Width - 20), 15),
                     ColMutedText,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
             }
@@ -767,10 +770,12 @@ namespace dekisugiwin.UI.Dialogs
                         int capturedIdx = i;
                         CustomNodeEntry item = entries[i];
                         var card = new CustomNodeCard(item, initialCardW, fontCardTitle, fontCardMeta, fontCardBtn);
+                        string tipCleanName = NodeBadgeHelper.CleanNodeName(item.Name);
+                        if (string.IsNullOrEmpty(tipCleanName)) tipCleanName = item.Name ?? "";
                         string tipEp = string.IsNullOrEmpty(item.Server)
                             ? (item.Type ?? "").ToUpperInvariant()
                             : ((item.Type ?? "").ToUpperInvariant() + " · " + item.Server + (string.IsNullOrEmpty(item.Port) ? "" : (":" + item.Port)));
-                        string tipText = (item.Name ?? "") + "\n" + tipEp;
+                        string tipText = tipCleanName + "\n" + tipEp;
                         if (!string.IsNullOrEmpty(item.DialerProxy))
                         {
                             tipText += "\n前置 / Dialer: " + item.DialerProxy;
@@ -791,9 +796,11 @@ namespace dekisugiwin.UI.Dialogs
                             if (isSaving || capturedIdx < 0 || capturedIdx >= entries.Count) return;
                             CustomNodeEntry target = entries[capturedIdx];
                             CustomNodeEntry updatedEntry = null;
+                            string cleanTitleName = NodeBadgeHelper.CleanNodeName(target.Name);
+                            if (string.IsNullOrEmpty(cleanTitleName)) cleanTitleName = target.Name ?? "";
                             bool okEdit = YamlEditorDialog.Show(
                                 dlg,
-                                "编辑节点 / Edit Node: " + target.Name,
+                                "编辑节点 / Edit Node: " + cleanTitleName,
                                 "",
                                 target.RawYaml,
                                 target.RawYaml,
@@ -817,7 +824,8 @@ namespace dekisugiwin.UI.Dialogs
                                     updatedEntry = parsed;
                                     return true;
                                 },
-                                true);
+                                true,
+                                target.Name);
                             if (okEdit && updatedEntry != null)
                             {
                                 entries[capturedIdx] = updatedEntry;

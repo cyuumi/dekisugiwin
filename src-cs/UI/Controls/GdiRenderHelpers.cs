@@ -396,11 +396,48 @@ public static class GroupIconHelper {
 
 public enum BadgeKind {
     Japan, HongKong, Taiwan, Singapore, UnitedStates, Korea, UnitedKingdom, Germany, France, Canada, Australia,
+    China, Russia, Netherlands, India, Switzerland, Turkey, Brazil, Italy, Spain, Sweden, Poland, Vietnam, Thailand, Malaysia, Philippines, Indonesia, Argentina, Ukraine,
     Direct, Reject, Selector, UrlTest, LoadBalance, Fallback,
     Ai, Apple, YouTube, Telegram, GitHub, BiliBili, Twitter, Spotify, Netflix, Xiaohongshu, Douyin, WeChat, Alipay,
     DefaultNode, DefaultGroup
 }
 public class NodeBadgeHelper {
+    public static bool IsFlagBadge(BadgeKind kind) {
+        switch (kind) {
+            case BadgeKind.Japan:
+            case BadgeKind.HongKong:
+            case BadgeKind.Taiwan:
+            case BadgeKind.Singapore:
+            case BadgeKind.UnitedStates:
+            case BadgeKind.Korea:
+            case BadgeKind.UnitedKingdom:
+            case BadgeKind.Germany:
+            case BadgeKind.France:
+            case BadgeKind.Canada:
+            case BadgeKind.Australia:
+            case BadgeKind.China:
+            case BadgeKind.Russia:
+            case BadgeKind.Netherlands:
+            case BadgeKind.India:
+            case BadgeKind.Switzerland:
+            case BadgeKind.Turkey:
+            case BadgeKind.Brazil:
+            case BadgeKind.Italy:
+            case BadgeKind.Spain:
+            case BadgeKind.Sweden:
+            case BadgeKind.Poland:
+            case BadgeKind.Vietnam:
+            case BadgeKind.Thailand:
+            case BadgeKind.Malaysia:
+            case BadgeKind.Philippines:
+            case BadgeKind.Indonesia:
+            case BadgeKind.Argentina:
+            case BadgeKind.Ukraine:
+                return true;
+            default:
+                return false;
+        }
+    }
     public static string CleanNodeName(string name) {
         if (string.IsNullOrEmpty(name)) return "";
         string s = name;
@@ -414,12 +451,75 @@ public class NodeBadgeHelper {
         s = System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ").Trim();
         return s;
     }
+    private static bool TryMapCountryCodeToBadge(char c1, char c2, out BadgeKind kind) {
+        string code = new string(new char[] { c1, c2 });
+        switch (code) {
+            case "US": kind = BadgeKind.UnitedStates; return true;
+            case "JP": kind = BadgeKind.Japan; return true;
+            case "HK": kind = BadgeKind.HongKong; return true;
+            case "TW": kind = BadgeKind.Taiwan; return true;
+            case "SG": kind = BadgeKind.Singapore; return true;
+            case "KR": kind = BadgeKind.Korea; return true;
+            case "GB":
+            case "UK": kind = BadgeKind.UnitedKingdom; return true;
+            case "DE": kind = BadgeKind.Germany; return true;
+            case "FR": kind = BadgeKind.France; return true;
+            case "CA": kind = BadgeKind.Canada; return true;
+            case "AU": kind = BadgeKind.Australia; return true;
+            case "CN": kind = BadgeKind.China; return true;
+            case "RU": kind = BadgeKind.Russia; return true;
+            case "NL": kind = BadgeKind.Netherlands; return true;
+            case "IN": kind = BadgeKind.India; return true;
+            case "CH": kind = BadgeKind.Switzerland; return true;
+            case "TR": kind = BadgeKind.Turkey; return true;
+            case "BR": kind = BadgeKind.Brazil; return true;
+            case "IT": kind = BadgeKind.Italy; return true;
+            case "ES": kind = BadgeKind.Spain; return true;
+            case "SE": kind = BadgeKind.Sweden; return true;
+            case "PL": kind = BadgeKind.Poland; return true;
+            case "VN": kind = BadgeKind.Vietnam; return true;
+            case "TH": kind = BadgeKind.Thailand; return true;
+            case "MY": kind = BadgeKind.Malaysia; return true;
+            case "PH": kind = BadgeKind.Philippines; return true;
+            case "ID": kind = BadgeKind.Indonesia; return true;
+            case "AR": kind = BadgeKind.Argentina; return true;
+            case "UA": kind = BadgeKind.Ukraine; return true;
+            default: kind = BadgeKind.DefaultNode; return false;
+        }
+    }
+    public static bool TryParseEmojiBadge(string text, int index, out int charLen, out BadgeKind kind) {
+        charLen = 0;
+        kind = BadgeKind.DefaultNode;
+        if (string.IsNullOrEmpty(text) || index < 0 || index >= text.Length) return false;
+        if (text[index] != '\uD83C' || index + 1 >= text.Length) return false;
+        char low = text[index + 1];
+        // 1. 地球 Emoji: 🌍(DF0D) 🌎(DF0E) 🌏(DF0F) 🌐(DF10)
+        if (low >= '\uDF0D' && low <= '\uDF10') {
+            charLen = (index + 2 < text.Length && text[index + 2] == '\uFE0F') ? 3 : 2;
+            kind = BadgeKind.Direct;
+            return true;
+        }
+        // 2. 国家/地区旗帜 (两个 Regional Indicator 代理对)
+        if (low >= '\uDDE6' && low <= '\uDDFF' &&
+            index + 3 < text.Length &&
+            text[index + 2] == '\uD83C' &&
+            text[index + 3] >= '\uDDE6' && text[index + 3] <= '\uDDFF') {
+            char c1 = (char)('A' + (low - '\uDDE6'));
+            char c2 = (char)('A' + (text[index + 3] - '\uDDE6'));
+            if (TryMapCountryCodeToBadge(c1, c2, out kind)) {
+                charLen = (index + 4 < text.Length && text[index + 4] == '\uFE0F') ? 5 : 4;
+                return true;
+            }
+        }
+        return false;
+    }
     private static bool HasToken(string s, string token) {
         return System.Text.RegularExpressions.Regex.IsMatch(s, @"(^|[^a-z])" + token + @"([^a-z]|$)");
     }
     public static BadgeKind DetectKind(string name, string type) {
         string t = (type ?? "").ToUpper();
-        string n = (name ?? "").ToLower();
+        string raw = name ?? "";
+        string n = raw.ToLower();
         string clean = CleanNodeName(n);
         // 1. 明确内置与功能策略优先 (避免 Auto 误中 au，或 Free Nodes 误中 fr/de)
         if (clean == "direct" || n.Contains("直连") || t == "DIRECT") return BadgeKind.Direct;
@@ -428,6 +528,15 @@ public class NodeBadgeHelper {
         if (clean == "loadbalance" || clean == "load balance" || n.Contains("负载均衡") || n.Contains("loadbalance")) return BadgeKind.LoadBalance;
         if (clean == "fallback" || n.Contains("故障转移")) return BadgeKind.Fallback;
         if (clean == "main proxy") return BadgeKind.Selector;
+        // 1.5 优先识别名称中的国旗 Emoji (如 "🇺🇸 洛杉矶 01")
+        for (int i = 0; i < raw.Length; i++) {
+            int eLen;
+            BadgeKind eKind;
+            if (TryParseEmojiBadge(raw, i, out eLen, out eKind)) {
+                if (eKind != BadgeKind.Direct) return eKind;
+                i += eLen - 1;
+            }
+        }
         // 2. 地区匹配 (使用词边界匹配两字母国家码，防误判 English 策略名)
         if (n.Contains("日本") || n.Contains("japan") || n.Contains("tokyo") || n.Contains("osaka") || HasToken(n, "jp") || n.Contains("jpix")) return BadgeKind.Japan;
         if (n.Contains("香港") || n.Contains("hongkong") || n.Contains("hong kong") || HasToken(n, "hk") || n.Contains("hkbn") || n.Contains("hkt")) return BadgeKind.HongKong;
@@ -440,6 +549,25 @@ public class NodeBadgeHelper {
         if (n.Contains("法国") || n.Contains("巴黎") || n.Contains("france") || HasToken(n, "fr")) return BadgeKind.France;
         if (n.Contains("加拿大") || n.Contains("canada") || HasToken(n, "ca")) return BadgeKind.Canada;
         if (n.Contains("澳大利亚") || n.Contains("澳洲") || n.Contains("悉尼") || n.Contains("australia") || HasToken(n, "au")) return BadgeKind.Australia;
+        // 2.5 新增常用地区（仅使用中文名与完整英文名/城市名，避免短 2 字母词误匹配）
+        if (n.Contains("印度尼西亚") || n.Contains("印尼") || n.Contains("雅加达") || n.Contains("indonesia") || n.Contains("jakarta")) return BadgeKind.Indonesia;
+        if (n.Contains("中国") || n.Contains("china") || n.Contains("beijing") || n.Contains("shanghai") || n.Contains("shenzhen") || n.Contains("guangzhou")) return BadgeKind.China;
+        if (n.Contains("俄罗斯") || n.Contains("莫斯科") || n.Contains("russia") || n.Contains("moscow")) return BadgeKind.Russia;
+        if (n.Contains("荷兰") || n.Contains("阿姆斯特丹") || n.Contains("netherlands") || n.Contains("amsterdam") || n.Contains("holland")) return BadgeKind.Netherlands;
+        if (n.Contains("印度") || n.Contains("孟买") || n.Contains("新德里") || n.Contains("india") || n.Contains("mumbai") || n.Contains("bangalore") || n.Contains("delhi")) return BadgeKind.India;
+        if (n.Contains("瑞士") || n.Contains("苏黎世") || n.Contains("switzerland") || n.Contains("zurich") || n.Contains("geneva")) return BadgeKind.Switzerland;
+        if (n.Contains("土耳其") || n.Contains("伊斯坦布尔") || n.Contains("turkey") || n.Contains("turkiye") || n.Contains("istanbul")) return BadgeKind.Turkey;
+        if (n.Contains("巴西") || n.Contains("圣保罗") || n.Contains("brazil") || n.Contains("brasil") || n.Contains("sao paulo")) return BadgeKind.Brazil;
+        if (n.Contains("意大利") || n.Contains("米兰") || n.Contains("罗马") || n.Contains("italy") || n.Contains("milan") || n.Contains("rome")) return BadgeKind.Italy;
+        if (n.Contains("西班牙") || n.Contains("马德里") || n.Contains("巴塞罗那") || n.Contains("spain") || n.Contains("madrid") || n.Contains("barcelona")) return BadgeKind.Spain;
+        if (n.Contains("瑞典") || n.Contains("斯德哥尔摩") || n.Contains("sweden") || n.Contains("stockholm")) return BadgeKind.Sweden;
+        if (n.Contains("波兰") || n.Contains("华沙") || n.Contains("poland") || n.Contains("warsaw")) return BadgeKind.Poland;
+        if (n.Contains("越南") || n.Contains("胡志明") || n.Contains("河内") || n.Contains("vietnam") || n.Contains("hanoi") || n.Contains("ho chi minh")) return BadgeKind.Vietnam;
+        if (n.Contains("泰国") || n.Contains("曼谷") || n.Contains("thailand") || n.Contains("bangkok")) return BadgeKind.Thailand;
+        if (n.Contains("马来西亚") || n.Contains("大马") || n.Contains("吉隆坡") || n.Contains("malaysia") || n.Contains("kuala lumpur")) return BadgeKind.Malaysia;
+        if (n.Contains("菲律宾") || n.Contains("马尼拉") || n.Contains("philippines") || n.Contains("manila")) return BadgeKind.Philippines;
+        if (n.Contains("阿根廷") || n.Contains("布宜诺斯艾利斯") || n.Contains("argentina") || n.Contains("buenos aires")) return BadgeKind.Argentina;
+        if (n.Contains("乌克兰") || n.Contains("基辅") || n.Contains("ukraine") || n.Contains("kyiv") || n.Contains("kiev")) return BadgeKind.Ukraine;
         // 3. 应用分类匹配 (使用边界匹配避免 "main" 包含 "ai")
         if (n.Contains("youtube")) return BadgeKind.YouTube;
         if (n.Contains("telegram") || HasToken(n, "tg")) return BadgeKind.Telegram;
@@ -461,17 +589,29 @@ public class NodeBadgeHelper {
         if (t == "SELECTOR") return BadgeKind.Selector;
         return BadgeKind.DefaultNode;
     }
+    private static PointF[] BuildStarPoints(float cx, float cy, float outerR, float innerR) {
+        return BuildNStarPoints(cx, cy, outerR, innerR, 5);
+    }
+    private static PointF[] BuildNStarPoints(float cx, float cy, float outerR, float innerR, int points) {
+        int count = points * 2;
+        PointF[] pts = new PointF[count];
+        for (int i = 0; i < count; i++) {
+            double ang = -Math.PI / 2.0 + i * (Math.PI / points);
+            float r = (i % 2 == 0) ? outerR : innerR;
+            pts[i] = new PointF(cx + (float)(Math.Cos(ang) * r), cy + (float)(Math.Sin(ang) * r));
+        }
+        return pts;
+    }
     public static void DrawBadge(Graphics g, float x, float y, float size, BadgeKind kind) {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         RectangleF rect = new RectangleF(x, y, size, size);
         using (GraphicsPath clip = new GraphicsPath()) {
             clip.AddEllipse(rect);
             GraphicsState state = g.Save();
-            g.SetClip(clip);
+            g.SetClip(clip, CombineMode.Intersect);
             switch (kind) {
                 case BadgeKind.Japan:
                     using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, rect);
-                    using (Pen pB = new Pen(Color.FromArgb(220, 220, 220), 0.75f)) g.DrawEllipse(pB, rect);
                     float rSize = size * 0.52f;
                     using (SolidBrush bRed = new SolidBrush(Color.FromArgb(188, 0, 45))) {
                         g.FillEllipse(bRed, x + (size - rSize) / 2f, y + (size - rSize) / 2f, rSize, rSize);
@@ -481,76 +621,134 @@ public class NodeBadgeHelper {
                     using (SolidBrush bR = new SolidBrush(Color.FromArgb(218, 37, 29))) g.FillRectangle(bR, rect);
                     float cX = x + size / 2f;
                     float cY = y + size / 2f;
-                    using (Pen pPetal = new Pen(Color.White, 1.2f)) {
+                    using (SolidBrush bW = new SolidBrush(Color.White)) {
                         for (int i = 0; i < 5; i++) {
-                            double angle = i * (Math.PI * 2 / 5) - Math.PI / 2;
-                            float px = cX + (float)(Math.Cos(angle) * (size * 0.3f));
-                            float py = cY + (float)(Math.Sin(angle) * (size * 0.3f));
-                            g.DrawLine(pPetal, cX, cY, px, py);
+                            float deg = i * 72f - 90f;
+                            GraphicsState petalSt = g.Save();
+                            g.TranslateTransform(cX, cY);
+                            g.RotateTransform(deg);
+                            g.FillEllipse(bW, size * 0.04f, -size * 0.085f, size * 0.30f, size * 0.17f);
+                            g.Restore(petalSt);
                         }
                     }
-                    using (SolidBrush bW = new SolidBrush(Color.White)) g.FillEllipse(bW, cX - 1.2f, cY - 1.2f, 2.4f, 2.4f);
+                    using (SolidBrush bDot = new SolidBrush(Color.FromArgb(218, 37, 29))) {
+                        float cd = Math.Max(1.0f, size * 0.09f);
+                        g.FillEllipse(bDot, cX - cd / 2f, cY - cd / 2f, cd, cd);
+                    }
                     break;
                 case BadgeKind.Taiwan:
                     using (SolidBrush bR = new SolidBrush(Color.FromArgb(220, 30, 45))) g.FillRectangle(bR, rect);
-                    RectangleF blueRect = new RectangleF(x, y, size * 0.55f, size * 0.55f);
+                    RectangleF blueRect = new RectangleF(x, y, size * 0.56f, size * 0.56f);
                     using (SolidBrush bB = new SolidBrush(Color.FromArgb(0, 41, 140))) g.FillRectangle(bB, blueRect);
-                    using (SolidBrush bSun = new SolidBrush(Color.White)) g.FillEllipse(bSun, x + 1.5f, y + 1.5f, size * 0.28f, size * 0.28f);
+                    using (SolidBrush bSun = new SolidBrush(Color.White)) {
+                        float scx = x + size * 0.30f;
+                        float scy = y + size * 0.30f;
+                        g.FillPolygon(bSun, BuildNStarPoints(scx, scy, size * 0.19f, size * 0.095f, 8));
+                    }
                     break;
                 case BadgeKind.Singapore:
                     using (SolidBrush bR = new SolidBrush(Color.FromArgb(220, 30, 45))) g.FillRectangle(bR, x, y, size, size / 2f);
                     using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, x, y + size / 2f, size, size / 2f);
                     using (SolidBrush bMoon = new SolidBrush(Color.White)) {
-                        g.FillEllipse(bMoon, x + size * 0.15f, y + size * 0.12f, size * 0.28f, size * 0.28f);
+                        g.FillEllipse(bMoon, x + size * 0.16f, y + size * 0.12f, size * 0.28f, size * 0.28f);
                         using (SolidBrush bCut = new SolidBrush(Color.FromArgb(220, 30, 45))) {
-                            g.FillEllipse(bCut, x + size * 0.22f, y + size * 0.12f, size * 0.25f, size * 0.28f);
+                            g.FillEllipse(bCut, x + size * 0.23f, y + size * 0.12f, size * 0.24f, size * 0.28f);
+                        }
+                        float sDot = Math.Max(0.75f, size * 0.055f);
+                        float starCx = x + size * 0.53f;
+                        float starCy = y + size * 0.26f;
+                        float starRing = size * 0.105f;
+                        for (int i = 0; i < 5; i++) {
+                            double ang = -Math.PI / 2.0 + i * (Math.PI * 2.0 / 5.0);
+                            float sx = starCx + (float)(Math.Cos(ang) * starRing) - sDot / 2f;
+                            float sy = starCy + (float)(Math.Sin(ang) * starRing) - sDot / 2f;
+                            g.FillEllipse(bMoon, sx, sy, sDot, sDot);
                         }
                     }
                     break;
                 case BadgeKind.UnitedStates:
                     using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, rect);
                     using (SolidBrush bR = new SolidBrush(Color.FromArgb(178, 34, 52))) {
-                        float stH = size / 5f;
+                        float stH = size / 7f;
                         g.FillRectangle(bR, x, y, size, stH);
-                        g.FillRectangle(bR, x, y + stH * 2, size, stH);
-                        g.FillRectangle(bR, x, y + stH * 4, size, stH);
+                        g.FillRectangle(bR, x, y + stH * 2f, size, stH);
+                        g.FillRectangle(bR, x, y + stH * 4f, size, stH);
+                        g.FillRectangle(bR, x, y + stH * 6f, size, stH + 0.5f);
                     }
+                    float cantonW = size * 0.52f;
+                    float cantonH = size * (4f / 7f);
                     using (SolidBrush bB = new SolidBrush(Color.FromArgb(60, 59, 110))) {
-                        g.FillRectangle(bB, x, y, size * 0.52f, size * 0.55f);
+                        g.FillRectangle(bB, x, y, cantonW, cantonH);
+                    }
+                    using (SolidBrush bStar = new SolidBrush(Color.White)) {
+                        float dot = Math.Max(0.9f, size * 0.07f);
+                        g.FillEllipse(bStar, x + size * 0.18f, y + size * 0.16f, dot, dot);
+                        g.FillEllipse(bStar, x + size * 0.34f, y + size * 0.16f, dot, dot);
+                        g.FillEllipse(bStar, x + size * 0.18f, y + size * 0.34f, dot, dot);
+                        g.FillEllipse(bStar, x + size * 0.34f, y + size * 0.34f, dot, dot);
                     }
                     break;
                 case BadgeKind.Korea:
                     using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, rect);
-                    float kS = size * 0.55f;
-                    float kX = x + (size - kS)/2f;
-                    float kY = y + (size - kS)/2f;
-                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(205, 46, 58))) g.FillPie(bR, kX, kY, kS, kS, 180, 180);
-                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(0, 71, 160))) g.FillPie(bB, kX, kY, kS, kS, 0, 180);
+                    float kCx = x + size / 2f;
+                    float kCy = y + size / 2f;
+                    float kR = size * 0.24f;
+                    float kD = kR * 2f;
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(205, 46, 58)))
+                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(0, 71, 160))) {
+                        g.FillPie(bR, kCx - kR, kCy - kR, kD, kD, 180, 180);
+                        g.FillPie(bB, kCx - kR, kCy - kR, kD, kD, 0, 180);
+                        g.FillEllipse(bR, kCx - kR, kCy - kR / 2f, kR, kR);
+                        g.FillEllipse(bB, kCx, kCy - kR / 2f, kR, kR);
+                    }
+                    float triW = Math.Max(0.65f, size * 0.05f);
+                    float triOff = size * 0.27f;
+                    float triLen = size * 0.095f;
+                    float triGap = size * 0.075f;
+                    using (Pen pTri = new Pen(Color.FromArgb(25, 25, 28), triW)) {
+                        int[] sxArr = new int[] { -1, 1, -1, 1 };
+                        int[] syArr = new int[] { -1, -1, 1, 1 };
+                        for (int i = 0; i < 4; i++) {
+                            float ang = (float)(Math.Atan2(syArr[i], sxArr[i]) * 180.0 / Math.PI) + 90f;
+                            GraphicsState triSt = g.Save();
+                            g.TranslateTransform(kCx + sxArr[i] * triOff, kCy + syArr[i] * triOff);
+                            g.RotateTransform(ang);
+                            g.DrawLine(pTri, -triLen, -triGap / 2f, triLen, -triGap / 2f);
+                            g.DrawLine(pTri, -triLen, triGap / 2f, triLen, triGap / 2f);
+                            g.Restore(triSt);
+                        }
+                    }
                     break;
                 case BadgeKind.UnitedKingdom:
                     using (SolidBrush bB = new SolidBrush(Color.FromArgb(1, 33, 105))) g.FillRectangle(bB, rect);
-                    using (Pen pW = new Pen(Color.White, 2.2f)) {
+                    using (Pen pW = new Pen(Color.White, Math.Max(1.8f, size * 0.16f))) {
                         g.DrawLine(pW, x, y, x + size, y + size);
                         g.DrawLine(pW, x + size, y, x, y + size);
-                        g.DrawLine(pW, x + size/2f, y, x + size/2f, y + size);
-                        g.DrawLine(pW, x, y + size/2f, x + size, y + size/2f);
                     }
-                    using (Pen pR = new Pen(Color.FromArgb(200, 16, 46), 1.2f)) {
-                        g.DrawLine(pR, x + size/2f, y, x + size/2f, y + size);
-                        g.DrawLine(pR, x, y + size/2f, x + size, y + size/2f);
+                    using (Pen pRd = new Pen(Color.FromArgb(200, 16, 46), Math.Max(0.7f, size * 0.055f))) {
+                        g.DrawLine(pRd, x, y, x + size, y + size);
+                        g.DrawLine(pRd, x + size, y, x, y + size);
+                    }
+                    using (Pen pWc = new Pen(Color.White, Math.Max(2.0f, size * 0.21f))) {
+                        g.DrawLine(pWc, x + size / 2f, y, x + size / 2f, y + size);
+                        g.DrawLine(pWc, x, y + size / 2f, x + size, y + size / 2f);
+                    }
+                    using (Pen pR = new Pen(Color.FromArgb(200, 16, 46), Math.Max(1.0f, size * 0.105f))) {
+                        g.DrawLine(pR, x + size / 2f, y, x + size / 2f, y + size);
+                        g.DrawLine(pR, x, y + size / 2f, x + size, y + size / 2f);
                     }
                     break;
                 case BadgeKind.Germany:
                     float gH = size / 3f;
-                    using (SolidBrush b1 = new SolidBrush(Color.Black)) g.FillRectangle(b1, x, y, size, gH);
-                    using (SolidBrush b2 = new SolidBrush(Color.FromArgb(221, 0, 0))) g.FillRectangle(b2, x, y + gH, size, gH);
-                    using (SolidBrush b3 = new SolidBrush(Color.FromArgb(255, 206, 0))) g.FillRectangle(b3, x, y + gH * 2, size, gH);
+                    using (SolidBrush b1 = new SolidBrush(Color.Black)) g.FillRectangle(b1, x, y, size, gH + 0.3f);
+                    using (SolidBrush b2 = new SolidBrush(Color.FromArgb(221, 0, 0))) g.FillRectangle(b2, x, y + gH, size, gH + 0.3f);
+                    using (SolidBrush b3 = new SolidBrush(Color.FromArgb(255, 206, 0))) g.FillRectangle(b3, x, y + gH * 2f, size, gH + 0.5f);
                     break;
                 case BadgeKind.France:
                     float fW = size / 3f;
-                    using (SolidBrush b1 = new SolidBrush(Color.FromArgb(0, 35, 149))) g.FillRectangle(b1, x, y, fW, size);
-                    using (SolidBrush b2 = new SolidBrush(Color.White)) g.FillRectangle(b2, x + fW, y, fW, size);
-                    using (SolidBrush b3 = new SolidBrush(Color.FromArgb(237, 41, 57))) g.FillRectangle(b3, x + fW * 2, y, fW, size);
+                    using (SolidBrush b1 = new SolidBrush(Color.FromArgb(0, 35, 149))) g.FillRectangle(b1, x, y, fW + 0.3f, size);
+                    using (SolidBrush b2 = new SolidBrush(Color.White)) g.FillRectangle(b2, x + fW, y, fW + 0.3f, size);
+                    using (SolidBrush b3 = new SolidBrush(Color.FromArgb(237, 41, 57))) g.FillRectangle(b3, x + fW * 2f, y, fW + 0.5f, size);
                     break;
                 case BadgeKind.Canada:
                     float cW = size / 4f;
@@ -558,24 +756,190 @@ public class NodeBadgeHelper {
                         g.FillRectangle(bR, x, y, cW, size);
                         g.FillRectangle(bR, x + size - cW, y, cW, size);
                     }
-                    using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, x + cW, y, size - cW * 2, size);
-                    using (SolidBrush bR2 = new SolidBrush(Color.FromArgb(255, 0, 0))) g.FillEllipse(bR2, x + size * 0.38f, y + size * 0.38f, size * 0.24f, size * 0.24f);
+                    using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, x + cW, y, size - cW * 2f, size);
+                    using (SolidBrush bR2 = new SolidBrush(Color.FromArgb(255, 0, 0))) g.FillEllipse(bR2, x + size * 0.36f, y + size * 0.36f, size * 0.28f, size * 0.28f);
                     break;
                 case BadgeKind.Australia:
                     using (SolidBrush bB = new SolidBrush(Color.FromArgb(0, 0, 139))) g.FillRectangle(bB, rect);
                     using (SolidBrush bW = new SolidBrush(Color.White)) {
-                        g.FillEllipse(bW, x + size * 0.25f, y + size * 0.65f, 2.5f, 2.5f);
-                        g.FillEllipse(bW, x + size * 0.70f, y + size * 0.30f, 2f, 2f);
-                        g.FillEllipse(bW, x + size * 0.80f, y + size * 0.50f, 2f, 2f);
-                        g.FillEllipse(bW, x + size * 0.65f, y + size * 0.70f, 2f, 2f);
+                        float d1 = Math.Max(1.6f, size * 0.16f);
+                        float d2 = Math.Max(1.2f, size * 0.12f);
+                        g.FillEllipse(bW, x + size * 0.22f, y + size * 0.62f, d1, d1);
+                        g.FillEllipse(bW, x + size * 0.68f, y + size * 0.26f, d2, d2);
+                        g.FillEllipse(bW, x + size * 0.78f, y + size * 0.48f, d2, d2);
+                        g.FillEllipse(bW, x + size * 0.64f, y + size * 0.68f, d2, d2);
                     }
+                    break;
+                case BadgeKind.China:
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(222, 41, 16))) g.FillRectangle(bR, rect);
+                    using (SolidBrush bY = new SolidBrush(Color.FromArgb(255, 222, 0))) {
+                        g.FillPolygon(bY, BuildStarPoints(x + size * 0.32f, y + size * 0.36f, size * 0.18f, size * 0.075f));
+                        float sd = Math.Max(1.0f, size * 0.075f);
+                        g.FillEllipse(bY, x + size * 0.56f, y + size * 0.18f, sd, sd);
+                        g.FillEllipse(bY, x + size * 0.66f, y + size * 0.30f, sd, sd);
+                        g.FillEllipse(bY, x + size * 0.66f, y + size * 0.44f, sd, sd);
+                        g.FillEllipse(bY, x + size * 0.56f, y + size * 0.56f, sd, sd);
+                    }
+                    break;
+                case BadgeKind.Russia:
+                    float ruH = size / 3f;
+                    using (SolidBrush b1 = new SolidBrush(Color.White)) g.FillRectangle(b1, x, y, size, ruH + 0.3f);
+                    using (SolidBrush b2 = new SolidBrush(Color.FromArgb(0, 57, 166))) g.FillRectangle(b2, x, y + ruH, size, ruH + 0.3f);
+                    using (SolidBrush b3 = new SolidBrush(Color.FromArgb(213, 43, 30))) g.FillRectangle(b3, x, y + ruH * 2f, size, ruH + 0.5f);
+                    break;
+                case BadgeKind.Netherlands:
+                    float nlH = size / 3f;
+                    using (SolidBrush b1 = new SolidBrush(Color.FromArgb(174, 28, 40))) g.FillRectangle(b1, x, y, size, nlH + 0.3f);
+                    using (SolidBrush b2 = new SolidBrush(Color.White)) g.FillRectangle(b2, x, y + nlH, size, nlH + 0.3f);
+                    using (SolidBrush b3 = new SolidBrush(Color.FromArgb(33, 70, 139))) g.FillRectangle(b3, x, y + nlH * 2f, size, nlH + 0.5f);
+                    break;
+                case BadgeKind.India:
+                    float inH = size / 3f;
+                    using (SolidBrush b1 = new SolidBrush(Color.FromArgb(255, 153, 51))) g.FillRectangle(b1, x, y, size, inH + 0.3f);
+                    using (SolidBrush b2 = new SolidBrush(Color.White)) g.FillRectangle(b2, x, y + inH, size, inH + 0.3f);
+                    using (SolidBrush b3 = new SolidBrush(Color.FromArgb(19, 136, 8))) g.FillRectangle(b3, x, y + inH * 2f, size, inH + 0.5f);
+                    float wh = size * 0.24f;
+                    using (Pen pCh = new Pen(Color.FromArgb(0, 0, 128), Math.Max(0.8f, size * 0.06f))) {
+                        g.DrawEllipse(pCh, x + (size - wh) / 2f, y + (size - wh) / 2f, wh, wh);
+                    }
+                    break;
+                case BadgeKind.Switzerland:
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(218, 41, 28))) g.FillRectangle(bR, rect);
+                    using (SolidBrush bW = new SolidBrush(Color.White)) {
+                        g.FillRectangle(bW, x + size * 0.40f, y + size * 0.20f, size * 0.20f, size * 0.60f);
+                        g.FillRectangle(bW, x + size * 0.20f, y + size * 0.40f, size * 0.60f, size * 0.20f);
+                    }
+                    break;
+                case BadgeKind.Turkey:
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(227, 10, 23))) g.FillRectangle(bR, rect);
+                    using (SolidBrush bW = new SolidBrush(Color.White)) {
+                        g.FillEllipse(bW, x + size * 0.22f, y + size * 0.26f, size * 0.46f, size * 0.48f);
+                    }
+                    using (SolidBrush bCut = new SolidBrush(Color.FromArgb(227, 10, 23))) {
+                        g.FillEllipse(bCut, x + size * 0.32f, y + size * 0.31f, size * 0.38f, size * 0.38f);
+                    }
+                    using (SolidBrush bW = new SolidBrush(Color.White)) {
+                        g.FillPolygon(bW, BuildStarPoints(x + size * 0.68f, y + size * 0.50f, size * 0.13f, size * 0.055f));
+                    }
+                    break;
+                case BadgeKind.Brazil:
+                    using (SolidBrush bG = new SolidBrush(Color.FromArgb(0, 155, 58))) g.FillRectangle(bG, rect);
+                    PointF[] diamond = new PointF[] {
+                        new PointF(x + size / 2f, y + size * 0.14f),
+                        new PointF(x + size * 0.88f, y + size / 2f),
+                        new PointF(x + size / 2f, y + size * 0.86f),
+                        new PointF(x + size * 0.12f, y + size / 2f)
+                    };
+                    using (SolidBrush bY = new SolidBrush(Color.FromArgb(255, 223, 0))) g.FillPolygon(bY, diamond);
+                    float brD = size * 0.38f;
+                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(0, 39, 118))) {
+                        g.FillEllipse(bB, x + (size - brD) / 2f, y + (size - brD) / 2f, brD, brD);
+                    }
+                    using (Pen pBand = new Pen(Color.White, Math.Max(0.8f, size * 0.06f))) {
+                        g.DrawLine(pBand, x + size * 0.33f, y + size * 0.48f, x + size * 0.67f, y + size * 0.53f);
+                    }
+                    break;
+                case BadgeKind.Italy:
+                    float itW = size / 3f;
+                    using (SolidBrush b1 = new SolidBrush(Color.FromArgb(0, 146, 70))) g.FillRectangle(b1, x, y, itW + 0.3f, size);
+                    using (SolidBrush b2 = new SolidBrush(Color.White)) g.FillRectangle(b2, x + itW, y, itW + 0.3f, size);
+                    using (SolidBrush b3 = new SolidBrush(Color.FromArgb(206, 43, 55))) g.FillRectangle(b3, x + itW * 2f, y, itW + 0.5f, size);
+                    break;
+                case BadgeKind.Spain:
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(170, 21, 27))) g.FillRectangle(bR, rect);
+                    using (SolidBrush bY = new SolidBrush(Color.FromArgb(241, 191, 0))) g.FillRectangle(bY, x, y + size * 0.25f, size, size * 0.50f);
+                    using (SolidBrush bEm = new SolidBrush(Color.FromArgb(170, 21, 27))) g.FillEllipse(bEm, x + size * 0.26f, y + size * 0.39f, size * 0.16f, size * 0.22f);
+                    break;
+                case BadgeKind.Sweden:
+                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(0, 106, 167))) g.FillRectangle(bB, rect);
+                    using (SolidBrush bY = new SolidBrush(Color.FromArgb(254, 204, 0))) {
+                        g.FillRectangle(bY, x + size * 0.30f, y, size * 0.18f, size);
+                        g.FillRectangle(bY, x, y + size * 0.41f, size, size * 0.18f);
+                    }
+                    break;
+                case BadgeKind.Poland:
+                    using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, x, y, size, size / 2f + 0.3f);
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(220, 20, 60))) g.FillRectangle(bR, x, y + size / 2f, size, size / 2f + 0.5f);
+                    break;
+                case BadgeKind.Vietnam:
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(218, 37, 29))) g.FillRectangle(bR, rect);
+                    using (SolidBrush bY = new SolidBrush(Color.FromArgb(255, 255, 0))) {
+                        g.FillPolygon(bY, BuildStarPoints(x + size / 2f, y + size * 0.52f, size * 0.28f, size * 0.11f));
+                    }
+                    break;
+                case BadgeKind.Thailand:
+                    float thH = size / 6f;
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(165, 25, 49))) {
+                        g.FillRectangle(bR, x, y, size, thH + 0.3f);
+                        g.FillRectangle(bR, x, y + thH * 5f, size, thH + 0.5f);
+                    }
+                    using (SolidBrush bW = new SolidBrush(Color.White)) {
+                        g.FillRectangle(bW, x, y + thH, size, thH + 0.3f);
+                        g.FillRectangle(bW, x, y + thH * 4f, size, thH + 0.3f);
+                    }
+                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(45, 42, 74))) {
+                        g.FillRectangle(bB, x, y + thH * 2f, size, thH * 2f + 0.3f);
+                    }
+                    break;
+                case BadgeKind.Malaysia:
+                    using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, rect);
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(204, 0, 1))) {
+                        float msH = size / 7f;
+                        g.FillRectangle(bR, x, y, size, msH);
+                        g.FillRectangle(bR, x, y + msH * 2f, size, msH);
+                        g.FillRectangle(bR, x, y + msH * 4f, size, msH);
+                        g.FillRectangle(bR, x, y + msH * 6f, size, msH + 0.5f);
+                    }
+                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(1, 0, 102))) {
+                        g.FillRectangle(bB, x, y, size * 0.54f, size * (4f / 7f));
+                    }
+                    using (SolidBrush bY = new SolidBrush(Color.FromArgb(255, 204, 0))) {
+                        g.FillEllipse(bY, x + size * 0.14f, y + size * 0.14f, size * 0.24f, size * 0.26f);
+                        using (SolidBrush bCut = new SolidBrush(Color.FromArgb(1, 0, 102))) {
+                            g.FillEllipse(bCut, x + size * 0.21f, y + size * 0.14f, size * 0.20f, size * 0.26f);
+                        }
+                    }
+                    break;
+                case BadgeKind.Philippines:
+                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(0, 56, 168))) g.FillRectangle(bB, x, y, size, size / 2f + 0.3f);
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(206, 17, 38))) g.FillRectangle(bR, x, y + size / 2f, size, size / 2f + 0.5f);
+                    PointF[] triPh = new PointF[] {
+                        new PointF(x, y),
+                        new PointF(x + size * 0.52f, y + size / 2f),
+                        new PointF(x, y + size)
+                    };
+                    using (SolidBrush bW = new SolidBrush(Color.White)) g.FillPolygon(bW, triPh);
+                    using (SolidBrush bY = new SolidBrush(Color.FromArgb(252, 209, 22))) {
+                        g.FillEllipse(bY, x + size * 0.12f, y + size * 0.40f, size * 0.20f, size * 0.20f);
+                    }
+                    break;
+                case BadgeKind.Indonesia:
+                    using (SolidBrush bR = new SolidBrush(Color.FromArgb(206, 17, 38))) g.FillRectangle(bR, x, y, size, size / 2f + 0.3f);
+                    using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, x, y + size / 2f, size, size / 2f + 0.5f);
+                    break;
+                case BadgeKind.Argentina:
+                    float arH = size / 3f;
+                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(116, 172, 223))) {
+                        g.FillRectangle(bB, x, y, size, arH + 0.3f);
+                        g.FillRectangle(bB, x, y + arH * 2f, size, arH + 0.5f);
+                    }
+                    using (SolidBrush bW = new SolidBrush(Color.White)) g.FillRectangle(bW, x, y + arH, size, arH + 0.3f);
+                    using (SolidBrush bSun = new SolidBrush(Color.FromArgb(246, 180, 14))) {
+                        g.FillEllipse(bSun, x + size * 0.39f, y + size * 0.39f, size * 0.22f, size * 0.22f);
+                    }
+                    break;
+                case BadgeKind.Ukraine:
+                    using (SolidBrush bB = new SolidBrush(Color.FromArgb(0, 87, 183))) g.FillRectangle(bB, x, y, size, size / 2f + 0.3f);
+                    using (SolidBrush bY = new SolidBrush(Color.FromArgb(255, 215, 0))) g.FillRectangle(bY, x, y + size / 2f, size, size / 2f + 0.5f);
                     break;
                 case BadgeKind.Direct:
                     using (SolidBrush bB = new SolidBrush(Color.FromArgb(24, 144, 255))) g.FillRectangle(bB, rect);
-                    using (Pen pG = new Pen(Color.White, 0.9f)) {
-                        g.DrawEllipse(pG, x + 2f, y + 2f, size - 4f, size - 4f);
-                        g.DrawLine(pG, x + 2f, y + size / 2f, x + size - 2f, y + size / 2f);
-                        g.DrawEllipse(pG, x + size * 0.28f, y + 2f, size * 0.44f, size - 4f);
+                    float gStroke = Math.Max(0.85f, size * 0.068f);
+                    float gPad = Math.Max(1.6f, size * 0.13f);
+                    using (Pen pG = new Pen(Color.White, gStroke)) {
+                        g.DrawEllipse(pG, x + gPad, y + gPad, size - gPad * 2f, size - gPad * 2f);
+                        g.DrawLine(pG, x + gPad, y + size / 2f, x + size - gPad, y + size / 2f);
+                        g.DrawEllipse(pG, x + size * 0.28f, y + gPad, size * 0.44f, size - gPad * 2f);
                     }
                     break;
                 case BadgeKind.Reject:

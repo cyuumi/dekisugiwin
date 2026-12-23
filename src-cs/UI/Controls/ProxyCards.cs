@@ -391,13 +391,17 @@ public class ProxyGroupHeaderCard : Control {
         float gbSize = 18f;
         float gbX = 12f;
         float gbY = 14f;
-        Image customIcon = GroupIconHelper.GetIcon(this.IconUrl, this);
-        if (customIcon != null) {
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(customIcon, gbX, gbY, gbSize, gbSize);
-        } else {
-            BadgeKind gKind = NodeBadgeHelper.DetectKind(this.GroupName, this.GroupType);
+        BadgeKind gKind = NodeBadgeHelper.DetectKind(this.GroupName, this.GroupType);
+        if (NodeBadgeHelper.IsFlagBadge(gKind)) {
             NodeBadgeHelper.DrawBadge(g, gbX, gbY + 1f, 16f, gKind);
+        } else {
+            Image customIcon = GroupIconHelper.GetIcon(this.IconUrl, this);
+            if (customIcon != null) {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(customIcon, gbX, gbY, gbSize, gbSize);
+            } else {
+                NodeBadgeHelper.DrawBadge(g, gbX, gbY + 1f, 16f, gKind);
+            }
         }
         float tX = 14f;
         float tW = 0f;
@@ -451,12 +455,16 @@ public class ProxyGroupHeaderCard : Control {
                 float totalW = aBadgeSize + 5f + sA.Width;
                 float startX = maxAX - totalW;
                 if (startX >= minAX) {
-                    Image actIcon = GroupIconHelper.GetIconByNameOrUrl(this.ActiveNodeName, this.ActiveNodeIconUrl, this);
-                    if (actIcon != null) {
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.DrawImage(actIcon, startX, 15f, aBadgeSize, aBadgeSize);
-                    } else {
+                    if (NodeBadgeHelper.IsFlagBadge(aKind)) {
                         NodeBadgeHelper.DrawBadge(g, startX, 16.5f, aBadgeSize, aKind);
+                    } else {
+                        Image actIcon = GroupIconHelper.GetIconByNameOrUrl(this.ActiveNodeName, this.ActiveNodeIconUrl, this);
+                        if (actIcon != null) {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(actIcon, startX, 15f, aBadgeSize, aBadgeSize);
+                        } else {
+                            NodeBadgeHelper.DrawBadge(g, startX, 16.5f, aBadgeSize, aKind);
+                        }
                     }
                     g.DrawString(aClean, fAct, bAct, startX + aBadgeSize + 5f, 15f);
                 }
@@ -740,13 +748,17 @@ public class ProxyNodeCard : Control {
         float bSize = 13.5f;
         float bX = 6f;
         float bY = 7f;
-        Image customIcon = GroupIconHelper.GetIconByNameOrUrl(this.NodeName, this.IconUrl, this);
-        if (customIcon != null) {
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(customIcon, bX, bY, bSize, bSize);
+        BadgeKind bKind = NodeBadgeHelper.DetectKind(this.NodeName, this.NodeType);
+        if (NodeBadgeHelper.IsFlagBadge(bKind)) {
+            NodeBadgeHelper.DrawBadge(g, bX, bY + 0.5f, 13.5f, bKind);
         } else {
-            BadgeKind bKind = NodeBadgeHelper.DetectKind(this.NodeName, this.NodeType);
-            NodeBadgeHelper.DrawBadge(g, bX, bY + 0.5f, 13f, bKind);
+            Image customIcon = GroupIconHelper.GetIconByNameOrUrl(this.NodeName, this.IconUrl, this);
+            if (customIcon != null) {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(customIcon, bX, bY, bSize, bSize);
+            } else {
+                NodeBadgeHelper.DrawBadge(g, bX, bY + 0.5f, 13.5f, bKind);
+            }
         }
         Color titleColor = _active ? Color.White : Color.FromArgb(45, 51, 57);
         using (Font fTitle = DpiFont.Get("Microsoft YaHei UI", 8.25f, FontStyle.Bold))

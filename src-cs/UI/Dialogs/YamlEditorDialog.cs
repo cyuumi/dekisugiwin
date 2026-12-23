@@ -44,12 +44,15 @@ namespace dekisugiwin.UI.Dialogs
     {
         private const int WM_SETREDRAW = 0x000B;
         private const int WM_SIZE = 0x0005;
+        private const int WM_PAINT = 0x000F;
         private const int WM_KEYUP = 0x0101;
         private const int WM_HSCROLL = 0x0114;
         private const int WM_VSCROLL = 0x0115;
+        private const int WM_MOUSEMOVE = 0x0200;
         private const int WM_LBUTTONUP = 0x0202;
         private const int WM_MOUSEWHEEL = 0x020A;
         private const int WM_PASTE = 0x0302;
+        private const int WM_PRINTCLIENT = 0x0318;
         private const int EM_GETEVENTMASK = 0x043B;
         private const int EM_SETEVENTMASK = 0x0445;
         private const int EM_GETSCROLLPOS = 0x04DD;
@@ -70,6 +73,12 @@ namespace dekisugiwin.UI.Dialogs
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref NativePoint lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool HideCaret(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowCaret(IntPtr hWnd);
 
         private static IntPtr _msftEditHandle = IntPtr.Zero;
 
@@ -484,10 +493,74 @@ namespace dekisugiwin.UI.Dialogs
             return spans;
         }
 
+        private sealed class BadgeTitleLabel : Control
+        {
+            private readonly string _prefix;
+            private readonly string _badgeName;
+            private readonly BadgeKind _badgeKind;
+            private readonly Font _font;
+            private readonly Color _foreColor;
+            private readonly Color _backColor;
+
+            public BadgeTitleLabel(string prefix, string badgeName, BadgeKind badgeKind, Font font, Color foreColor, Color backColor)
+            {
+                _prefix = prefix ?? "";
+                _badgeName = badgeName ?? "";
+                _badgeKind = badgeKind;
+                _font = font;
+                _foreColor = foreColor;
+                _backColor = backColor;
+                this.SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.ResizeRedraw,
+                    true);
+                this.UpdateStyles();
+                this.TabStop = false;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.Clear(_backColor);
+
+                int x = 0;
+                TextFormatFlags baseFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+                if (!string.IsNullOrEmpty(_prefix))
+                {
+                    Size sz = TextRenderer.MeasureText(g, _prefix, _font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g, _prefix, _font, new Rectangle(x, 0, Math.Min(sz.Width + 2, this.Width), this.Height), _foreColor, baseFlags);
+                    x += sz.Width + 6;
+                }
+
+                float badgeSize = 16f;
+                if (x + badgeSize < this.Width)
+                {
+                    float by = (this.Height - badgeSize) / 2f;
+                    NodeBadgeHelper.DrawBadge(g, x, by, badgeSize, _badgeKind);
+                    x += (int)badgeSize + 6;
+                }
+
+                if (x < this.Width && !string.IsNullOrEmpty(_badgeName))
+                {
+                    TextRenderer.DrawText(
+                        g,
+                        _badgeName,
+                        _font,
+                        new Rectangle(x, 0, Math.Max(10, this.Width - x), this.Height),
+                        _foreColor,
+                        baseFlags | TextFormatFlags.EndEllipsis);
+                }
+            }
+        }
+
         internal sealed class YamlRichTextBox : RichTextBox
         {
             public event EventHandler ViewportChanged;
             public Action OnPlainPasteRequested;
+            public bool HasOverlayBadges { get; private set; }
 
             protected override CreateParams CreateParams
             {
@@ -519,6 +592,207 @@ namespace dekisugiwin.UI.Dialogs
                 this.MaxLength = 0;
             }
 
+            private static bool ContainsOverlayBadges(string text)
+            {
+                if (string.IsNullOrEmpty(text)) return false;
+                for (int i = 0; i < text.Length; i++)
+                {
+                    if (text[i] == '\uD83C')
+                    {
+                        int charLen;
+                        BadgeKind kind;
+                        if (NodeBadgeHelper.TryParseEmojiBadge(text, i, out charLen, out kind))
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            public void RefreshOverlayState(bool repaintNow)
+            {
+                HasOverlayBadges = ContainsOverlayBadges(this.Text);
+                if (repaintNow && HasOverlayBadges && this.IsHandleCreated && !this.IsDisposed)
+                {
+                    DrawOverlayBadgesToWindow();
+                }
+            }
+
+            private int MeasureLineHeightSafe()
+            {
+                int fallback = Math.Max(15, (int)Math.Ceiling(this.Font.GetHeight()));
+                try
+                {
+                    int c0 = this.GetFirstCharIndexFromLine(0);
+                    int c1 = this.GetFirstCharIndexFromLine(1);
+                    if (c0 >= 0 && c1 > c0)
+                    {
+                        int y0 = this.GetPositionFromCharIndex(c0).Y;
+                        int y1 = this.GetPositionFromCharIndex(c1).Y;
+                        if (y1 > y0 && y1 - y0 < fallback * 3) return y1 - y0;
+                    }
+                }
+                catch { }
+                return fallback;
+            }
+
+            private static Color BlendSelectionColor(Color baseCol, Color hiCol, float alpha)
+            {
+                int r = (int)Math.Round(baseCol.R * (1f - alpha) + hiCol.R * alpha);
+                int g = (int)Math.Round(baseCol.G * (1f - alpha) + hiCol.G * alpha);
+                int b = (int)Math.Round(baseCol.B * (1f - alpha) + hiCol.B * alpha);
+                return Color.FromArgb(Math.Max(0, Math.Min(255, r)), Math.Max(0, Math.Min(255, g)), Math.Max(0, Math.Min(255, b)));
+            }
+
+            private void DrawOverlayBadges(Graphics g)
+            {
+                if (!HasOverlayBadges || this.IsDisposed || !this.IsHandleCreated) return;
+                string text = this.Text ?? "";
+                if (text.Length == 0) return;
+
+                Rectangle clientRect = this.ClientRectangle;
+                if (clientRect.Width <= 0 || clientRect.Height <= 0) return;
+
+                int totalLines = CountLines(text);
+                int firstChar = this.GetCharIndexFromPosition(new Point(1, 1));
+                int firstLine = this.GetLineFromCharIndex(firstChar);
+                if (firstLine < 0) firstLine = 0;
+
+                int lastChar = this.GetCharIndexFromPosition(new Point(1, Math.Max(2, clientRect.Height - 1)));
+                int lastLine = this.GetLineFromCharIndex(lastChar) + 1;
+                if (lastLine >= totalLines) lastLine = totalLines - 1;
+
+                int lineHeight = MeasureLineHeightSafe();
+                int selStart = this.SelectionStart;
+                int selEnd = selStart + this.SelectionLength;
+                bool hasFocus = this.Focused;
+                // RICHEDIT50W on Win10/11 renders focused selection as ~39% Highlight alpha blend over editor bg
+                Color selBg = hasFocus
+                    ? BlendSelectionColor(ColEditorBg, SystemColors.Highlight, 0.392f)
+                    : Color.FromArgb(204, 213, 226);
+
+                System.Drawing.Drawing2D.GraphicsState state = g.Save();
+                try
+                {
+                    g.SetClip(clientRect, System.Drawing.Drawing2D.CombineMode.Intersect);
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+                    using (SolidBrush normalBrush = new SolidBrush(ColEditorBg))
+                    using (SolidBrush selBrush = new SolidBrush(selBg))
+                    {
+                        for (int lineIdx = firstLine; lineIdx <= lastLine; lineIdx++)
+                        {
+                            int lineStart = this.GetFirstCharIndexFromLine(lineIdx);
+                            if (lineStart < 0 || lineStart >= text.Length) continue;
+
+                            int lineEnd = text.IndexOf('\n', lineStart);
+                            if (lineEnd < 0) lineEnd = text.Length;
+                            if (lineEnd > lineStart && text[lineEnd - 1] == '\r') lineEnd--;
+                            if (lineEnd <= lineStart) continue;
+
+                            // Quick check before scanning character positions
+                            bool hasMarker = false;
+                            for (int k = lineStart; k < lineEnd; k++)
+                            {
+                                if (text[k] == '\uD83C') { hasMarker = true; break; }
+                            }
+                            if (!hasMarker) continue;
+
+                            for (int absIdx = lineStart; absIdx < lineEnd; absIdx++)
+                            {
+                                if (text[absIdx] != '\uD83C') continue;
+                                int charLen;
+                                BadgeKind kind;
+                                if (!NodeBadgeHelper.TryParseEmojiBadge(text, absIdx, out charLen, out kind)) continue;
+
+                                Point ptStart = this.GetPositionFromCharIndex(absIdx);
+                                if (ptStart.Y + lineHeight < 0) continue;
+                                if (ptStart.Y > clientRect.Height) return;
+
+                                int nextIdx = absIdx + charLen;
+                                int fallbackW = (int)Math.Ceiling(lineHeight * (charLen >= 4 ? 1.1f : 0.95f));
+                                int spanW = fallbackW;
+                                if (nextIdx < text.Length && text[nextIdx] != '\n' && text[nextIdx] != '\r')
+                                {
+                                    Point ptEnd = this.GetPositionFromCharIndex(nextIdx);
+                                    if (ptEnd.Y == ptStart.Y && ptEnd.X > ptStart.X)
+                                    {
+                                        spanW = ptEnd.X - ptStart.X;
+                                    }
+                                }
+                                int minW = Math.Max(12, lineHeight - 2);
+                                int maxW = lineHeight * 2;
+                                if (spanW < minW) spanW = minW;
+                                if (spanW > maxW) spanW = maxW;
+
+                                if (ptStart.X + spanW < 0 || ptStart.X > clientRect.Width)
+                                {
+                                    absIdx += charLen - 1;
+                                    continue;
+                                }
+
+                                bool isSelected = (selEnd > selStart && absIdx < selEnd && nextIdx > selStart);
+                                Rectangle eraseRect = new Rectangle(ptStart.X, ptStart.Y, spanW, lineHeight);
+                                g.FillRectangle(isSelected ? selBrush : normalBrush, eraseRect);
+
+                                float badgeSize = Math.Max(11f, Math.Min(lineHeight - 3f, spanW - 1.5f));
+                                float bx = ptStart.X + (spanW - badgeSize) / 2f;
+                                float by = ptStart.Y + (lineHeight - badgeSize) / 2f + 0.5f;
+                                NodeBadgeHelper.DrawBadge(g, bx, by, badgeSize, kind);
+
+                                absIdx += charLen - 1;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    g.Restore(state);
+                }
+            }
+
+            public void DrawOverlayBadgesToWindow()
+            {
+                if (!HasOverlayBadges || this.IsDisposed || !this.IsHandleCreated) return;
+                bool hidCaret = false;
+                try
+                {
+                    if (this.Focused)
+                    {
+                        hidCaret = HideCaret(this.Handle);
+                    }
+                    using (Graphics g = Graphics.FromHwnd(this.Handle))
+                    {
+                        DrawOverlayBadges(g);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    if (hidCaret)
+                    {
+                        try { ShowCaret(this.Handle); } catch { }
+                    }
+                }
+            }
+
+            protected override void OnTextChanged(EventArgs e)
+            {
+                HasOverlayBadges = ContainsOverlayBadges(this.Text);
+                base.OnTextChanged(e);
+            }
+
+            protected override void OnSelectionChanged(EventArgs e)
+            {
+                base.OnSelectionChanged(e);
+                if (HasOverlayBadges && this.IsHandleCreated && !this.IsDisposed)
+                {
+                    DrawOverlayBadgesToWindow();
+                }
+            }
+
             private void RaiseViewportChanged()
             {
                 if (ViewportChanged != null)
@@ -538,10 +812,43 @@ namespace dekisugiwin.UI.Dialogs
                     return;
                 }
                 base.WndProc(ref m);
-                if (m.Msg == WM_VSCROLL || m.Msg == WM_HSCROLL || m.Msg == WM_MOUSEWHEEL ||
-                    m.Msg == WM_SIZE || m.Msg == WM_KEYUP || m.Msg == WM_LBUTTONUP)
+                if (m.Msg == WM_PAINT)
+                {
+                    if (HasOverlayBadges && this.IsHandleCreated)
+                    {
+                        DrawOverlayBadgesToWindow();
+                    }
+                }
+                else if (m.Msg == WM_PRINTCLIENT)
+                {
+                    if (HasOverlayBadges && m.WParam != IntPtr.Zero && this.IsHandleCreated)
+                    {
+                        try
+                        {
+                            using (Graphics g = Graphics.FromHdc(m.WParam))
+                            {
+                                DrawOverlayBadges(g);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                else if (m.Msg == WM_VSCROLL || m.Msg == WM_HSCROLL || m.Msg == WM_MOUSEWHEEL ||
+                         m.Msg == WM_SIZE || m.Msg == WM_KEYUP || m.Msg == WM_LBUTTONUP)
                 {
                     RaiseViewportChanged();
+                    if (HasOverlayBadges && this.IsHandleCreated)
+                    {
+                        DrawOverlayBadgesToWindow();
+                    }
+                }
+                else if (m.Msg == WM_MOUSEMOVE)
+                {
+                    bool leftDown = (m.WParam.ToInt64() & 0x0001) != 0 || (Control.MouseButtons & MouseButtons.Left) != 0;
+                    if (leftDown && HasOverlayBadges && this.IsHandleCreated)
+                    {
+                        DrawOverlayBadgesToWindow();
+                    }
                 }
             }
         }
@@ -863,10 +1170,24 @@ namespace dekisugiwin.UI.Dialogs
                         {
                             for (int j = 0; j < line.Length; j++)
                             {
-                                if (char.IsHighSurrogate(line[j]) && j + 1 < line.Length && char.IsLowSurrogate(line[j + 1]))
+                                int eLen;
+                                BadgeKind eKind;
+                                if (NodeBadgeHelper.TryParseEmojiBadge(line, j, out eLen, out eKind))
+                                {
+                                    rtb.Select(offset + j, eLen);
+                                    rtb.SelectionFont = emojiFont;
+                                    j += eLen - 1;
+                                }
+                                else if (char.IsHighSurrogate(line[j]) && j + 1 < line.Length && char.IsLowSurrogate(line[j + 1]))
                                 {
                                     int runLen = 2;
-                                    if (j + 2 < line.Length && line[j + 2] == '\uFE0F') runLen = 3;
+                                    if (j + 3 < line.Length &&
+                                        line[j] == '\uD83C' && line[j + 1] >= '\uDDE6' && line[j + 1] <= '\uDDFF' &&
+                                        line[j + 2] == '\uD83C' && line[j + 3] >= '\uDDE6' && line[j + 3] <= '\uDDFF')
+                                    {
+                                        runLen = 4;
+                                    }
+                                    if (j + runLen < line.Length && line[j + runLen] == '\uFE0F') runLen++;
                                     rtb.Select(offset + j, runLen);
                                     rtb.SelectionFont = emojiFont;
                                     j += runLen - 1;
@@ -887,6 +1208,7 @@ namespace dekisugiwin.UI.Dialogs
             {
                 SendMessage(rtb.Handle, EM_SETEVENTMASK, IntPtr.Zero, eventMask);
                 SendMessage(rtb.Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+                rtb.RefreshOverlayState(false);
                 rtb.Invalidate();
             }
         }
@@ -910,7 +1232,8 @@ namespace dekisugiwin.UI.Dialogs
             string initialContent,
             string templateContent,
             YamlSaveValidator onValidateAndSave,
-            bool isWholeBlockMode = false)
+            bool isWholeBlockMode = false,
+            string headerBadgeSource = null)
         {
             Color cBg = Theme.ColorBg;
             Color cBorder = Theme.ColorPanelBorder;
@@ -947,8 +1270,12 @@ namespace dekisugiwin.UI.Dialogs
                     catch { }
                 }
 
+                string rawTitle = string.IsNullOrEmpty(title) ? "YAML 覆写编辑 / YAML Override Editor" : title;
+                string cleanedWinTitle = NodeBadgeHelper.CleanNodeName(rawTitle);
+                if (string.IsNullOrEmpty(cleanedWinTitle)) cleanedWinTitle = rawTitle;
+
                 dlg.AutoScaleMode = AutoScaleMode.None;
-                dlg.Text = string.IsNullOrEmpty(title) ? "YAML 覆写编辑 / YAML Override Editor" : title;
+                dlg.Text = cleanedWinTitle;
                 dlg.Font = fontBase;
                 dlg.FormBorderStyle = FormBorderStyle.Sizable;
                 dlg.MaximizeBox = true;
@@ -996,16 +1323,44 @@ namespace dekisugiwin.UI.Dialogs
                 };
                 pnlTop.Controls.Add(topDivider);
 
-                Label lblTitle = new Label
+                if (!string.IsNullOrWhiteSpace(headerBadgeSource))
                 {
-                    Location = new Point(16, hasSubtitle ? 8 : 10),
-                    Size = new Size(648, 22),
-                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                    Font = fontTitle,
-                    ForeColor = cText,
-                    Text = string.IsNullOrEmpty(title) ? "编辑覆写配置 / Edit Override" : title
-                };
-                pnlTop.Controls.Add(lblTitle);
+                    string displayTitle = string.IsNullOrEmpty(title) ? "编辑覆写配置 / Edit Override" : title;
+                    string prefix = "";
+                    string cleanBadgeName = NodeBadgeHelper.CleanNodeName(headerBadgeSource);
+                    if (string.IsNullOrEmpty(cleanBadgeName)) cleanBadgeName = headerBadgeSource.Trim();
+                    int sepIdx = displayTitle.IndexOf(": ", StringComparison.Ordinal);
+                    if (sepIdx >= 0)
+                    {
+                        prefix = displayTitle.Substring(0, sepIdx + 1);
+                    }
+                    else
+                    {
+                        prefix = NodeBadgeHelper.CleanNodeName(displayTitle);
+                        if (string.Equals(prefix, cleanBadgeName, StringComparison.Ordinal)) prefix = "";
+                    }
+                    BadgeKind headerKind = NodeBadgeHelper.DetectKind(headerBadgeSource, "NODE");
+                    BadgeTitleLabel lblBadgeTitle = new BadgeTitleLabel(prefix, cleanBadgeName, headerKind, fontTitle, cText, cBg)
+                    {
+                        Location = new Point(16, hasSubtitle ? 8 : 10),
+                        Size = new Size(648, 22),
+                        Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                    };
+                    pnlTop.Controls.Add(lblBadgeTitle);
+                }
+                else
+                {
+                    Label lblTitle = new Label
+                    {
+                        Location = new Point(16, hasSubtitle ? 8 : 10),
+                        Size = new Size(648, 22),
+                        Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                        Font = fontTitle,
+                        ForeColor = cText,
+                        Text = string.IsNullOrEmpty(title) ? "编辑覆写配置 / Edit Override" : cleanedWinTitle
+                    };
+                    pnlTop.Controls.Add(lblTitle);
+                }
 
                 if (hasSubtitle)
                 {
