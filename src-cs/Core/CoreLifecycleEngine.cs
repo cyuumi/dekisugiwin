@@ -105,6 +105,15 @@ namespace dekisugiwin.Core
     private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
 
     private const uint STILL_ACTIVE = 259;
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private static int _lastLaunchedCorePid = 0;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, int dwProcessId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
 
     // Launches the target binary directly without wrapping in cmd.exe /c and gives it an inheritable
     // append log handle so the core survives even if the user later exits the UI while keeping core alive.
@@ -1716,16 +1725,82 @@ namespace dekisugiwin.Core
     private static bool _lastCheckResult = false;
     private static readonly object _checkLock = new object();
 
+    private static string TryGetProcessImagePath(Process p) {
+        if (p == null) return "";
+        IntPtr hProc = IntPtr.Zero;
+        try {
+            hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.Id);
+            if (hProc != IntPtr.Zero) {
+                var sb = new StringBuilder(512);
+                uint cap = (uint)sb.Capacity;
+                if (QueryFullProcessImageNameW(hProc, 0, sb, ref cap) && cap > 0) {
+                    return sb.ToString();
+                }
+            }
+        } catch {
+        } finally {
+            if (hProc != IntPtr.Zero) {
+                try { CloseHandle(hProc); } catch {}
+            }
+        }
+        try {
+            return (p.MainModule != null) ? (p.MainModule.FileName ?? "") : "";
+        } catch {
+            return "";
+        }
+    }
+
+    private static List<Process> FindOwnCoreProcesses() {
+        var matched = new List<Process>();
+        string expectedFull = "";
+        try { expectedFull = Path.GetFullPath(ClashPath); } catch { expectedFull = ClashPath ?? ""; }
+
+        Process[] all = null;
+        try {
+            all = Process.GetProcessesByName("clash-amd64");
+            if (all == null) return matched;
+            for (int i = 0; i < all.Length; i++) {
+                Process p = all[i];
+                if (p == null) continue;
+                bool keep = false;
+                try {
+                    string img = TryGetProcessImagePath(p);
+                    if (!string.IsNullOrEmpty(img) && !string.IsNullOrEmpty(expectedFull)) {
+                        string imgFull = img;
+                        try { imgFull = Path.GetFullPath(img); } catch {}
+                        keep = string.Equals(imgFull, expectedFull, StringComparison.OrdinalIgnoreCase);
+                    } else if (_lastLaunchedCorePid > 0 && p.Id == _lastLaunchedCorePid) {
+                        keep = true;
+                    }
+                } catch {}
+                if (keep) {
+                    matched.Add(p);
+                } else {
+                    try { p.Dispose(); } catch {}
+                }
+            }
+        } catch {
+            if (all != null) {
+                for (int i = 0; i < all.Length; i++) {
+                    if (all[i] != null && !matched.Contains(all[i])) {
+                        try { all[i].Dispose(); } catch {}
+                    }
+                }
+            }
+        }
+        return matched;
+    }
+
     public static bool IsCoreRunning() {
         lock (_checkLock) {
             DateTime now = DateTime.UtcNow;
             if ((now - _lastCheckTime).TotalMilliseconds < 150) {
                 return _lastCheckResult;
             }
-            Process[] procs = null;
+            List<Process> procs = null;
             try {
-                procs = Process.GetProcessesByName("clash-amd64");
-                bool running = (procs != null && procs.Length > 0);
+                procs = FindOwnCoreProcesses();
+                bool running = (procs != null && procs.Count > 0);
                 _lastCheckTime = now;
                 _lastCheckResult = running;
                 return running;
@@ -1733,7 +1808,7 @@ namespace dekisugiwin.Core
                 return false;
             } finally {
                 if (procs != null) {
-                    for (int i = 0; i < procs.Length; i++) {
+                    for (int i = 0; i < procs.Count; i++) {
                         try { procs[i].Dispose(); } catch {}
                     }
                 }
@@ -1741,30 +1816,126 @@ namespace dekisugiwin.Core
         }
     }
 
+    public static bool IsLocalOrInvalidProxyServer(string proxyServer) {
+        if (string.IsNullOrWhiteSpace(proxyServer)) return true;
+        string[] parts = proxyServer.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+        bool sawAny = false;
+        for (int i = 0; i < parts.Length; i++) {
+            string seg = parts[i].Trim();
+            if (string.IsNullOrEmpty(seg)) continue;
+            sawAny = true;
+            int eqIdx = seg.IndexOf('=');
+            if (eqIdx > 0) {
+                seg = seg.Substring(eqIdx + 1).Trim();
+            }
+            string lower = seg.ToLowerInvariant();
+            bool isLocal =
+                lower == "127.0.0.1" || lower.StartsWith("127.0.0.1:", StringComparison.Ordinal) ||
+                lower == "localhost" || lower.StartsWith("localhost:", StringComparison.Ordinal) ||
+                lower == "[::1]" || lower.StartsWith("[::1]:", StringComparison.Ordinal) ||
+                lower == "0.0.0.0" || lower.StartsWith("0.0.0.0:", StringComparison.Ordinal);
+            if (!isLocal) return false;
+        }
+        return sawAny || true;
+    }
+
+    private static void TrySaveOriginalSystemProxyToSettings(int enable, string server, string ovr) {
+        try {
+            EnsureSettingsXml();
+            var doc = new XmlDocument();
+            doc.XmlResolver = null;
+            doc.Load(SettingsPath);
+            var root = doc.DocumentElement;
+            if (root == null) return;
+            if (root.SelectSingleNode("SavedSystemProxy") != null) return;
+            var el = doc.CreateElement("SavedSystemProxy");
+            el.SetAttribute("Enable", enable == 1 ? "1" : "0");
+            el.SetAttribute("Server", server ?? "");
+            el.SetAttribute("Override", ovr ?? "");
+            root.AppendChild(el);
+            doc.Save(SettingsPath);
+        } catch {}
+    }
+
+    private static bool TryPopSavedSystemProxyFromSettings(out int enable, out string server, out string ovr) {
+        enable = 0;
+        server = "";
+        ovr = "";
+        try {
+            if (!File.Exists(SettingsPath)) return false;
+            var doc = new XmlDocument();
+            doc.XmlResolver = null;
+            doc.Load(SettingsPath);
+            var root = doc.DocumentElement;
+            if (root == null) return false;
+            var el = root.SelectSingleNode("SavedSystemProxy") as XmlElement;
+            if (el == null) return false;
+            enable = (el.GetAttribute("Enable") == "1") ? 1 : 0;
+            server = el.GetAttribute("Server") ?? "";
+            ovr = el.GetAttribute("Override") ?? "";
+            root.RemoveChild(el);
+            doc.Save(SettingsPath);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     public static void SetSystemProxy(bool enable) {
         try {
+            bool restoredExternalProxy = false;
+            int restoredEnableBit = 0;
             using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings", true)) {
                 if (rk != null) {
                     if (enable) {
+                        object oEn = rk.GetValue("ProxyEnable");
+                        int curEn = (oEn is int) ? (int)oEn : 0;
+                        string curSrv = rk.GetValue("ProxyServer") as string ?? "";
+                        string curOvr = rk.GetValue("ProxyOverride") as string ?? "";
+                        if (!IsLocalOrInvalidProxyServer(curSrv) ||
+                            (!string.IsNullOrEmpty(curOvr) && !string.Equals(curOvr, ProxyBypassList, StringComparison.Ordinal))) {
+                            TrySaveOriginalSystemProxyToSettings(curEn, curSrv, curOvr);
+                        }
                         int port = GetConfiguredProxyPort();
                         rk.SetValue("ProxyServer", "127.0.0.1:" + port, RegistryValueKind.String);
                         rk.SetValue("ProxyOverride", ProxyBypassList, RegistryValueKind.String);
                         rk.SetValue("ProxyEnable", 1, RegistryValueKind.DWord);
                     } else {
-                        rk.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
-                        try { rk.DeleteValue("ProxyOverride", false); } catch {}
-                        try { rk.DeleteValue("ProxyServer", false); } catch {}
+                        int bakEn;
+                        string bakSrv;
+                        string bakOvr;
+                        if (TryPopSavedSystemProxyFromSettings(out bakEn, out bakSrv, out bakOvr) &&
+                            (string.IsNullOrEmpty(bakSrv) || !IsLocalOrInvalidProxyServer(bakSrv))) {
+                            restoredExternalProxy = true;
+                            restoredEnableBit = bakEn;
+                            rk.SetValue("ProxyEnable", bakEn, RegistryValueKind.DWord);
+                            if (string.IsNullOrEmpty(bakSrv)) {
+                                try { rk.DeleteValue("ProxyServer", false); } catch {}
+                            } else {
+                                rk.SetValue("ProxyServer", bakSrv, RegistryValueKind.String);
+                            }
+                            if (string.IsNullOrEmpty(bakOvr)) {
+                                try { rk.DeleteValue("ProxyOverride", false); } catch {}
+                            } else {
+                                rk.SetValue("ProxyOverride", bakOvr, RegistryValueKind.String);
+                            }
+                        } else {
+                            rk.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
+                            try { rk.DeleteValue("ProxyOverride", false); } catch {}
+                            try { rk.DeleteValue("ProxyServer", false); } catch {}
+                        }
                     }
                 }
             }
             try {
                 using (RegistryKey ck = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections", true)) {
                     if (ck != null) {
+                        bool setProxyBit = enable || (restoredExternalProxy && restoredEnableBit == 1);
                         string[] connNames = new string[] { "DefaultConnectionSettings", "SavedLegacySettings" };
                         for (int i = 0; i < connNames.Length; i++) {
                             byte[] val = ck.GetValue(connNames[i]) as byte[];
                             if (val != null && val.Length >= 9) {
-                                if (enable) {
+                                if (setProxyBit) {
                                     val[8] = (byte)(val[8] | 2);
                                 } else {
                                     val[8] = (byte)(val[8] & ~2);
@@ -1798,7 +1969,7 @@ namespace dekisugiwin.Core
                 int pEnable = (oEnable is int) ? (int)oEnable : 0;
                 string pServer = rk.GetValue("ProxyServer") as string ?? "";
                 string pOverride = rk.GetValue("ProxyOverride") as string ?? "";
-                bool isLocal = pServer.StartsWith("127.0.0.1:");
+                bool isLocal = !string.IsNullOrEmpty(pServer) && IsLocalOrInvalidProxyServer(pServer);
                 bool hasBypass = (pOverride == ProxyBypassList);
 
                 if (!IsCoreRunning()) {
@@ -1888,6 +2059,7 @@ namespace dekisugiwin.Core
                         errorMessage = "启动核心进程失败 (Win32 " + win32Err + ")：\r\n" + winErrMsg;
                         return false;
                     }
+                    _lastLaunchedCorePid = launchedPid;
                     lock (_checkLock) {
                         _lastCheckTime = DateTime.MinValue;
                     }
@@ -1996,10 +2168,10 @@ namespace dekisugiwin.Core
     }
 
     public static void StopCoreProcess(bool skipDelayedDnsFlush = false) {
-        Process[] procs = null;
+        List<Process> procs = null;
         try {
-            procs = Process.GetProcessesByName("clash-amd64");
-            bool hadCoreRunning = (procs != null && procs.Length > 0);
+            procs = FindOwnCoreProcesses();
+            bool hadCoreRunning = (procs != null && procs.Count > 0);
             bool wasTun = false;
 
             if (hadCoreRunning) {
@@ -2027,7 +2199,7 @@ namespace dekisugiwin.Core
             }
 
             if (procs != null) {
-                for (int i = 0; i < procs.Length; i++) {
+                for (int i = 0; i < procs.Count; i++) {
                     try {
                         if (!procs[i].HasExited) {
                             procs[i].Kill();
@@ -2066,7 +2238,7 @@ namespace dekisugiwin.Core
             AppLogger.Error("StopCoreProcess", ex);
         } finally {
             if (procs != null) {
-                for (int i = 0; i < procs.Length; i++) {
+                for (int i = 0; i < procs.Count; i++) {
                     try { procs[i].Dispose(); } catch {}
                 }
             }

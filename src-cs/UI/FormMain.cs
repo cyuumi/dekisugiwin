@@ -590,9 +590,25 @@ namespace dekisugiwin.UI
             _autoHealTimer.Tick += (s, e) =>
             {
                 try { _autoHealTimer.Stop(); _autoHealTimer.Dispose(); _autoHealTimer = null; } catch { }
-                try { CoreLifecycleEngine.RunStartupAutoHealCleanup(); } catch { }
-                try { _viewDashboard.SyncAllSystemToggles(); } catch { }
-                try { CoreLifecycleEngine.GetAutoStartStatus(true); } catch { }
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try { CoreLifecycleEngine.RunStartupAutoHealCleanup(); } catch { }
+                    try { CoreLifecycleEngine.GetAutoStartStatus(true); } catch { }
+                    if (!this.IsDisposed && this.IsHandleCreated)
+                    {
+                        try
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate
+                            {
+                                if (!this.IsDisposed)
+                                {
+                                    try { _viewDashboard.SyncAllSystemToggles(); } catch { }
+                                }
+                            });
+                        }
+                        catch { }
+                    }
+                });
             };
             _autoHealTimer.Start();
 
@@ -604,12 +620,24 @@ namespace dekisugiwin.UI
                 {
                     try { _startupTrimTimer.Stop(); _startupTrimTimer.Dispose(); _startupTrimTimer = null; } catch { }
                 }
-                try
+                ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    Win32.TrimMemory();
-                    UpdateStatusMetrics();
-                }
-                catch { }
+                    try { Win32.TrimMemory(); } catch { }
+                    if (!this.IsDisposed && this.IsHandleCreated)
+                    {
+                        try
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate
+                            {
+                                if (!this.IsDisposed)
+                                {
+                                    try { UpdateStatusMetrics(); } catch { }
+                                }
+                            });
+                        }
+                        catch { }
+                    }
+                });
             };
             _startupTrimTimer.Start();
 

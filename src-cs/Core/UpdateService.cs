@@ -127,9 +127,20 @@ namespace dekisugiwin.Core
             return stdZips.Count > 0 ? stdZips[0] : null;
         }
 
+        private static void EnsureTls12()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { }
+            }
+            catch { }
+        }
+
         private static string GetReleaseAssetSha256(ArrayList assets, Dictionary<string, object> targetAsset)
         {
             if (targetAsset == null) return "";
+            EnsureTls12();
             try
             {
                 if (targetAsset.ContainsKey("digest") && targetAsset["digest"] != null)
@@ -177,20 +188,23 @@ namespace dekisugiwin.Core
             return "";
         }
 
-        private static bool VerifyFileSha256(string path, string expected)
+        public static bool VerifyFileSha256(string path, string expected)
         {
-            if (string.IsNullOrWhiteSpace(expected)) return true;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            string clean = (expected ?? "").Trim();
+            if (!Regex.IsMatch(clean, @"^[0-9a-fA-F]{64}$")) return false;
             using (SHA256 sha = SHA256.Create())
             using (FileStream fs = File.OpenRead(path))
             {
                 byte[] hash = sha.ComputeHash(fs);
                 string actual = BitConverter.ToString(hash).Replace("-", "");
-                return string.Equals(actual, expected.Trim(), StringComparison.OrdinalIgnoreCase);
+                return string.Equals(actual, clean, StringComparison.OrdinalIgnoreCase);
             }
         }
 
         public static void CheckForUpdatesAsync(Control uiInvoker, Action<UpdateCheckResult> callback)
         {
+            EnsureTls12();
             string apiUrl = GetUpdateApiUrl();
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -670,6 +684,11 @@ namespace dekisugiwin.Core
 
         private static void RunSelfUpdatePipeline(string downloadUrl, string expectedSha256, Action<int, string, string> setProgress)
         {
+            EnsureTls12();
+            if (!Regex.IsMatch((expectedSha256 ?? "").Trim(), @"^[0-9a-fA-F]{64}$"))
+            {
+                throw new Exception("未获取到官方 SHA-256 校验摘要，为确保安全已中止更新。\nOfficial SHA-256 checksum is missing; update aborted for security.");
+            }
             setProgress(2, "正在连接更新服务器... / Connecting to server...", "正在初始化更新环境并准备下载...\r\nInitializing update environment and preparing download...");
 
             string baseDir = CoreLifecycleEngine.BaseDir;
@@ -962,16 +981,29 @@ namespace dekisugiwin.Core
             string currentExe = Application.ExecutablePath;
             if (File.Exists(pkgExe) && !string.IsNullOrEmpty(currentExe))
             {
+                bool movedOld = false;
+                string oldExe = currentExe + ".old";
                 if (File.Exists(currentExe))
                 {
-                    string oldExe = currentExe + ".old";
                     if (File.Exists(oldExe))
                     {
                         try { File.Delete(oldExe); } catch { }
                     }
                     File.Move(currentExe, oldExe);
+                    movedOld = true;
                 }
-                File.Move(pkgExe, currentExe);
+                try
+                {
+                    File.Move(pkgExe, currentExe);
+                }
+                catch
+                {
+                    if (movedOld && !File.Exists(currentExe) && File.Exists(oldExe))
+                    {
+                        try { File.Move(oldExe, currentExe); } catch { }
+                    }
+                    throw;
+                }
             }
 
             setProgress(100, "更新完成，正在启动新版本... / Update complete!", "全部就绪，即将自动重启应用...\r\nAll set, restarting application now...");

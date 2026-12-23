@@ -126,8 +126,11 @@ using System.Reflection;
     foreach ($r in $refList) {
         $cmdArgs.Add("/reference:`"$r`"")
     }
+    if (-not (Test-Path $manifestPath)) {
+        throw "Required app.manifest not found at $manifestPath"
+    }
     if (Test-Path $icoPath) { $cmdArgs.Add("/win32icon:`"$icoPath`"") }
-    if (Test-Path $manifestPath) { $cmdArgs.Add("/win32manifest:`"$manifestPath`"") }
+    $cmdArgs.Add("/win32manifest:`"$manifestPath`"")
     foreach ($src in $sourceFiles) {
         $cmdArgs.Add("`"$src`"")
     }

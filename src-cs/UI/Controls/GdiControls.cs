@@ -317,6 +317,10 @@ public class SegmentedModeSwitch : Control {
     public Color InactiveTextColor { get; set; }
     public Color InactiveSubTextColor { get; set; }
     public Color HoverBgColor { get; set; }
+    private Font _fontZh;
+    private Font _fontEn;
+    private StringFormat _sf;
+
     public SegmentedModeSwitch() {
         this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         this.Cursor = Cursors.Hand;
@@ -328,6 +332,18 @@ public class SegmentedModeSwitch : Control {
         this.InactiveTextColor = Color.FromArgb(82, 88, 94);
         this.InactiveSubTextColor = Color.FromArgb(115, 121, 128);
         this.HoverBgColor = Color.White;
+        _fontZh = DpiFont.Get("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
+        _fontEn = DpiFont.Get("Microsoft YaHei UI", 6.8f, FontStyle.Bold);
+        _sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (disposing) {
+            if (_fontZh != null) { try { _fontZh.Dispose(); } catch {} _fontZh = null; }
+            if (_fontEn != null) { try { _fontEn.Dispose(); } catch {} _fontEn = null; }
+            if (_sf != null) { try { _sf.Dispose(); } catch {} _sf = null; }
+        }
+        base.Dispose(disposing);
     }
     protected override void OnMouseDown(MouseEventArgs e) {
         if (GlobalLocked || this.Locked) return;
@@ -408,11 +424,7 @@ public class SegmentedModeSwitch : Control {
                 g.FillPath(activeBrush, activePath);
             }
         }
-        Font fontZh = DpiFont.Get("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
-        Font fontEn = DpiFont.Get("Microsoft YaHei UI", 6.8f, FontStyle.Bold);
-        StringFormat sf = new StringFormat();
-        sf.Alignment = StringAlignment.Center;
-        sf.LineAlignment = StringAlignment.Center;
+        if (_fontZh == null || _fontEn == null || _sf == null) return;
         float leftCenterX = leftRect.X + leftRect.Width / 2.0f;
         float rightCenterX = rightRect.X + rightRect.Width / 2.0f;
         float halfW = leftRect.Width;
@@ -420,21 +432,25 @@ public class SegmentedModeSwitch : Control {
         RectangleF leftEnRect = new RectangleF(leftCenterX - halfW / 2.0f, 18.7f, halfW, 12.0f);
         RectangleF rightZhRect = new RectangleF(rightCenterX - halfW / 2.0f, 4.0f, halfW, 15.0f);
         RectangleF rightEnRect = new RectangleF(rightCenterX - halfW / 2.0f, 18.7f, halfW, 12.0f);
-        Brush bLeftZh = (_selectedIndex == 0) ? Brushes.White : new SolidBrush(this.InactiveTextColor);
-        Brush bLeftEn = (_selectedIndex == 0) ? new SolidBrush(Color.FromArgb(253, 232, 236)) : new SolidBrush(this.InactiveSubTextColor);
-        g.DrawString("\u589E\u5F3A\u6A21\u5F0F", fontZh, bLeftZh, leftZhRect, sf);
-        g.DrawString("Enhanced", fontEn, bLeftEn, leftEnRect, sf);
-        Brush bRightZh = (_selectedIndex == 1) ? Brushes.White : new SolidBrush(this.InactiveTextColor);
-        Brush bRightEn = (_selectedIndex == 1) ? new SolidBrush(Color.FromArgb(253, 232, 236)) : new SolidBrush(this.InactiveSubTextColor);
-        g.DrawString("\u539F\u751F\u6A21\u5F0F", fontZh, bRightZh, rightZhRect, sf);
-        g.DrawString("Original", fontEn, bRightEn, rightEnRect, sf);
-        fontZh.Dispose();
-        fontEn.Dispose();
-        sf.Dispose();
-        if (_selectedIndex != 0) { bLeftZh.Dispose(); }
-        if (_selectedIndex != 1) { bRightZh.Dispose(); }
-        bLeftEn.Dispose();
-        bRightEn.Dispose();
+        using (Brush bLeftEn = new SolidBrush(_selectedIndex == 0 ? Color.FromArgb(253, 232, 236) : this.InactiveSubTextColor))
+        using (Brush bRightEn = new SolidBrush(_selectedIndex == 1 ? Color.FromArgb(253, 232, 236) : this.InactiveSubTextColor)) {
+            if (_selectedIndex == 0) {
+                g.DrawString("\u589E\u5F3A\u6A21\u5F0F", _fontZh, Brushes.White, leftZhRect, _sf);
+            } else {
+                using (Brush bLeftZh = new SolidBrush(this.InactiveTextColor)) {
+                    g.DrawString("\u589E\u5F3A\u6A21\u5F0F", _fontZh, bLeftZh, leftZhRect, _sf);
+                }
+            }
+            g.DrawString("Enhanced", _fontEn, bLeftEn, leftEnRect, _sf);
+            if (_selectedIndex == 1) {
+                g.DrawString("\u539F\u751F\u6A21\u5F0F", _fontZh, Brushes.White, rightZhRect, _sf);
+            } else {
+                using (Brush bRightZh = new SolidBrush(this.InactiveTextColor)) {
+                    g.DrawString("\u539F\u751F\u6A21\u5F0F", _fontZh, bRightZh, rightZhRect, _sf);
+                }
+            }
+            g.DrawString("Original", _fontEn, bRightEn, rightEnRect, _sf);
+        }
     }
 }
 public class OutboundModeSwitch : Control {
@@ -481,6 +497,10 @@ public class OutboundModeSwitch : Control {
     public Color InactiveTextColor { get; set; }
     public Color InactiveSubTextColor { get; set; }
     public Color HoverBgColor { get; set; }
+    private Font _fontZh;
+    private Font _fontEn;
+    private StringFormat _sf;
+
     public OutboundModeSwitch() {
         this.SetStyle(ControlStyles.UserPaint | 
                       ControlStyles.AllPaintingInWmPaint | 
@@ -495,6 +515,18 @@ public class OutboundModeSwitch : Control {
         this.InactiveTextColor = Color.FromArgb(82, 88, 94);
         this.InactiveSubTextColor = Color.FromArgb(115, 121, 128);
         this.HoverBgColor = Color.White;
+        _fontZh = DpiFont.Get("Microsoft YaHei UI", 8.25f, FontStyle.Bold);
+        _fontEn = DpiFont.Get("Microsoft YaHei UI", 6.5f, FontStyle.Bold);
+        _sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (disposing) {
+            if (_fontZh != null) { try { _fontZh.Dispose(); } catch {} _fontZh = null; }
+            if (_fontEn != null) { try { _fontEn.Dispose(); } catch {} _fontEn = null; }
+            if (_sf != null) { try { _sf.Dispose(); } catch {} _sf = null; }
+        }
+        base.Dispose(disposing);
     }
     protected override void OnMouseMove(MouseEventArgs e) {
         int segW = this.Width / 3;
@@ -568,31 +600,26 @@ public class OutboundModeSwitch : Control {
                 g.FillPath(activeBrush, activePath);
             }
         }
+        if (_fontZh == null || _fontEn == null || _sf == null) return;
         string[] titlesZh = new string[] { "\u76F4\u8FDE", "\u89C4\u5219", "\u5168\u5C40" };
         string[] titlesEn = new string[] { "Direct", "Rule", "Global" };
-        Font fontZh = DpiFont.Get("Microsoft YaHei UI", 8.25f, FontStyle.Bold);
-        Font fontEn = DpiFont.Get("Microsoft YaHei UI", 6.5f, FontStyle.Bold);
-        StringFormat sf = new StringFormat();
-        sf.Alignment = StringAlignment.Center;
-        sf.LineAlignment = StringAlignment.Center;
         for (int i = 0; i < 3; i++) {
             bool isActive = (i == _selectedIndex);
             int curX = i * segW;
             int curW = (i == 2) ? (this.Width - curX) : segW;
-            Brush bZh = isActive ? Brushes.White : new SolidBrush(this.InactiveTextColor);
-            Brush bEn = isActive ? new SolidBrush(Color.FromArgb(253, 232, 236)) : new SolidBrush(this.InactiveSubTextColor);
             float topY = 4f;
             float botY = 18f;
-            g.DrawString(titlesZh[i], fontZh, bZh, new RectangleF(curX, topY, curW, 14), sf);
-            g.DrawString(titlesEn[i], fontEn, bEn, new RectangleF(curX, botY, curW, 12), sf);
-            if (!isActive) {
-                bZh.Dispose();
+            using (Brush bEn = new SolidBrush(isActive ? Color.FromArgb(253, 232, 236) : this.InactiveSubTextColor)) {
+                if (isActive) {
+                    g.DrawString(titlesZh[i], _fontZh, Brushes.White, new RectangleF(curX, topY, curW, 14), _sf);
+                } else {
+                    using (Brush bZh = new SolidBrush(this.InactiveTextColor)) {
+                        g.DrawString(titlesZh[i], _fontZh, bZh, new RectangleF(curX, topY, curW, 14), _sf);
+                    }
+                }
+                g.DrawString(titlesEn[i], _fontEn, bEn, new RectangleF(curX, botY, curW, 12), _sf);
             }
-            bEn.Dispose();
         }
-        sf.Dispose();
-        fontZh.Dispose();
-        fontEn.Dispose();
     }
 }
 public class HeaderVerticalDivider : Control {

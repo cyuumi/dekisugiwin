@@ -151,7 +151,8 @@ public class CoreApiHelper {
             } catch (WebException wex) {
                 try {
                     if (wex.Response != null) {
-                        using (var stream = wex.Response.GetResponseStream())
+                        using (WebResponse errResp = wex.Response)
+                        using (var stream = errResp.GetResponseStream())
                         using (var reader = new StreamReader(stream)) {
                             errorMsg = reader.ReadToEnd();
                         }
@@ -179,18 +180,19 @@ public class CoreApiHelper {
             string json = "{\"mode\":\"" + mode.ToLowerInvariant() + "\"}";
             return HttpSendJson("http://127.0.0.1:" + p + "/configs", "PATCH", json, 3000);
         }
+        public static string ParseModeFromConfigsJson(string json) {
+            if (string.IsNullOrEmpty(json)) return "";
+            try {
+                Match m = Regex.Match(json, @"(?i)""mode""\s*:\s*""([^""]+)""");
+                if (m.Success) return m.Groups[1].Value;
+            } catch {}
+            return "";
+        }
         public static string GetCurrentMode(string controllerPort = "9090") {
             try {
                 string p = string.IsNullOrEmpty(controllerPort) ? "9090" : controllerPort;
                 string json = HttpGet("http://127.0.0.1:" + p + "/configs", 3000);
-                if (!string.IsNullOrEmpty(json)) {
-                    int idx = json.IndexOf("\"mode\":\"", StringComparison.OrdinalIgnoreCase);
-                    if (idx >= 0) {
-                        int s = idx + 8;
-                        int e = json.IndexOf("\"", s);
-                        if (e > s) return json.Substring(s, e - s);
-                    }
-                }
+                return ParseModeFromConfigsJson(json);
             } catch {}
             return "";
         }

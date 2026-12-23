@@ -209,10 +209,23 @@ public class SvgRenderer {
     }
 }
 public static class GroupIconHelper {
+    private const int MaxMemoryCacheEntries = 256;
     private static readonly Dictionary<string, Image> _memoryCache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+    private static readonly Queue<string> _cacheOrder = new Queue<string>();
     private static readonly HashSet<string> _inFlight = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> _nameToUrl = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private static readonly object _lock = new object();
+
+    private static void CacheImageLocked(string url, Image bmp) {
+        if (string.IsNullOrEmpty(url) || bmp == null) return;
+        if (_memoryCache.ContainsKey(url)) return;
+        _memoryCache[url] = bmp;
+        _cacheOrder.Enqueue(url);
+        while (_memoryCache.Count > MaxMemoryCacheEntries && _cacheOrder.Count > 0) {
+            string oldest = _cacheOrder.Dequeue();
+            _memoryCache.Remove(oldest);
+        }
+    }
     public static string CacheDir = "";
     public static void RegisterGroupNameIcon(string name, string url) {
         if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(url)) return;
@@ -271,7 +284,14 @@ public static class GroupIconHelper {
                         diskBmp = new Bitmap(temp);
                     }
                     lock (_lock) {
-                        _memoryCache[url] = diskBmp;
+                        CacheImageLocked(url, diskBmp);
+                        Image existing;
+                        if (_memoryCache.TryGetValue(url, out existing)) {
+                            if (!object.ReferenceEquals(existing, diskBmp)) {
+                                try { diskBmp.Dispose(); } catch {}
+                                return existing;
+                            }
+                        }
                     }
                     return diskBmp;
                 }
@@ -314,6 +334,7 @@ public static class GroupIconHelper {
                 req.Proxy = null;
             }
             req.Timeout = 6000;
+            req.ReadWriteTimeout = 6000;
             req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
             using (var resp = req.GetResponse())
             using (var st = resp.GetResponseStream())
@@ -343,8 +364,15 @@ public static class GroupIconHelper {
                     } catch {}
                 }
                 if (resultBmp != null) {
+                    bool stored = false;
                     lock (_lock) {
-                        _memoryCache[url] = resultBmp;
+                        if (!_memoryCache.ContainsKey(url)) {
+                            CacheImageLocked(url, resultBmp);
+                            stored = true;
+                        }
+                    }
+                    if (!stored) {
+                        try { resultBmp.Dispose(); } catch {}
                     }
                     if (!string.IsNullOrEmpty(filePath)) {
                         try {
