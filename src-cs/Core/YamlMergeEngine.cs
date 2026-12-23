@@ -1660,6 +1660,8 @@ namespace dekisugiwin.Core
             // Scan top-level groups to detect Main Proxy, existing Chain-Relay, and visible groups
             var visibleGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool hasChainRelay = false;
+            int chainRelayStart = -1;
+            int chainRelayEnd = -1;
             int groupIndent = 2;
             int mainGroupStart = -1;
             int mainGroupEnd = -1;
@@ -1683,6 +1685,11 @@ namespace dekisugiwin.Core
                         {
                             mainGroupStart = curStart;
                             mainGroupEnd = i;
+                        }
+                        if (string.Equals(curGroupName, "Chain-Relay", StringComparison.OrdinalIgnoreCase))
+                        {
+                            chainRelayStart = curStart;
+                            chainRelayEnd = i;
                         }
                     }
                     groupIndent = indent;
@@ -1710,6 +1717,11 @@ namespace dekisugiwin.Core
                 {
                     mainGroupStart = curStart;
                     mainGroupEnd = lines.Count;
+                }
+                if (string.Equals(curGroupName, "Chain-Relay", StringComparison.OrdinalIgnoreCase))
+                {
+                    chainRelayStart = curStart;
+                    chainRelayEnd = lines.Count;
                 }
             }
 
@@ -1786,8 +1798,21 @@ namespace dekisugiwin.Core
                 }
             }
 
-            // 2. Dynamically insert Chain-Relay group right after Main Proxy if needed
-            if (needChainRelay && !hasChainRelay)
+            // 2. Dynamically insert or remove Chain-Relay group strictly based on needChainRelay
+            if (!needChainRelay && hasChainRelay && chainRelayStart >= 0 && chainRelayEnd > chainRelayStart)
+            {
+                int removeStart = chainRelayStart;
+                if (mainGroupStart >= 0 && chainRelayStart > mainGroupStart)
+                {
+                    removeStart += insertedIntoMain;
+                }
+                int removeCount = chainRelayEnd - chainRelayStart;
+                if (removeStart >= 0 && removeStart + removeCount <= lines.Count)
+                {
+                    lines.RemoveRange(removeStart, removeCount);
+                }
+            }
+            else if (needChainRelay && !hasChainRelay)
             {
                 string[] candidates = new string[]
                 {
@@ -1874,7 +1899,8 @@ namespace dekisugiwin.Core
             bool hasRules = HasEffectiveOverrideContent(rulesYaml);
             bool hasNodes = HasEffectiveOverrideContent(nodesYaml);
 
-            if (!hasPorts && !hasDns && !hasSniffer && !hasHosts && !hasRules && !hasNodes)
+            if (!hasPorts && !hasDns && !hasSniffer && !hasHosts && !hasRules && !hasNodes &&
+                baseYaml.IndexOf("Chain-Relay", StringComparison.OrdinalIgnoreCase) < 0)
             {
                 return StripBom(baseYaml);
             }
@@ -1972,24 +1998,32 @@ namespace dekisugiwin.Core
             {
                 YamlMapNode nodesOvMap = ParseTopLevelMap(nodesYaml);
                 var incSeq = nodesOvMap.GetValue("proxies") as YamlSeqNode;
+                var incNodes = new List<YamlMapNode>();
+                var incNames = new List<string>();
+                var incNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var directNodeNames = new List<string>();
+                var directNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool needChainRelay = false;
+
                 if (incSeq != null && incSeq.Items.Count > 0)
                 {
-                    var incNodes = new List<YamlMapNode>();
-                    var incNames = new List<string>();
-                    var incNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    var directNodeNames = new List<string>();
-                    var directNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    bool needChainRelay = false;
-
                     for (int i = 0; i < incSeq.Items.Count; i++)
                     {
                         var m = incSeq.Items[i] as YamlMapNode;
                         if (m == null) continue;
+                        string disabledVal = GetMapScalarValue(m, "x-dekisugi-disabled").ToLowerInvariant();
+                        if (disabledVal == "true" || disabledVal == "1" || disabledVal == "yes" || disabledVal == "on")
+                        {
+                            continue;
+                        }
                         string nm = GetMapScalarValue(m, "name");
                         if (string.IsNullOrEmpty(nm)) continue;
-                        incNodes.Add(m);
+
+                        YamlMapNode cleanNode = (YamlMapNode)m.Clone();
+                        cleanNode.RemoveKey("x-dekisugi-disabled");
+                        incNodes.Add(cleanNode);
                         if (incNameSet.Add(nm)) incNames.Add(nm);
-                        string dialer = GetMapScalarValue(m, "dialer-proxy");
+                        string dialer = GetMapScalarValue(cleanNode, "dialer-proxy");
                         if (string.IsNullOrEmpty(dialer))
                         {
                             if (directNameSet.Add(nm)) directNodeNames.Add(nm);
@@ -1999,53 +2033,110 @@ namespace dekisugiwin.Core
                             needChainRelay = true;
                         }
                     }
+                }
 
-                    if (incNodes.Count > 0)
+                // Check whether any non-overridden base proxy still requires Chain-Relay
+                bool baseNeedsChainRelay = false;
+                var baseSeqCheck = (YamlSeqNode)null;
+                if (blockIndexByKey.ContainsKey("proxies"))
+                {
+                    YamlMapNode parsedBaseProxiesCheck = ParseTopLevelMap(baseBlocks[blockIndexByKey["proxies"]].RawText);
+                    baseSeqCheck = parsedBaseProxiesCheck.GetValue("proxies") as YamlSeqNode;
+                    if (baseSeqCheck != null)
                     {
-                        // 1. Merge into proxies:
-                        var mergedProxies = new YamlSeqNode();
-                        if (blockIndexByKey.ContainsKey("proxies"))
+                        for (int i = 0; i < baseSeqCheck.Items.Count; i++)
                         {
-                            YamlMapNode parsedBaseProxies = ParseTopLevelMap(baseBlocks[blockIndexByKey["proxies"]].RawText);
-                            var baseSeq = parsedBaseProxies.GetValue("proxies") as YamlSeqNode;
-                            if (baseSeq != null)
+                            var baseMap = baseSeqCheck.Items[i] as YamlMapNode;
+                            if (baseMap == null) continue;
+                            string bName = GetMapScalarValue(baseMap, "name");
+                            if (!string.IsNullOrEmpty(bName) && incNameSet.Contains(bName)) continue;
+                            string bDialer = GetMapScalarValue(baseMap, "dialer-proxy");
+                            if (string.Equals(bDialer, "Chain-Relay", StringComparison.OrdinalIgnoreCase))
                             {
-                                for (int i = 0; i < baseSeq.Items.Count; i++)
-                                {
-                                    var baseMap = baseSeq.Items[i] as YamlMapNode;
-                                    if (baseMap != null)
-                                    {
-                                        string bName = GetMapScalarValue(baseMap, "name");
-                                        if (!string.IsNullOrEmpty(bName) && incNameSet.Contains(bName)) continue;
-                                    }
-                                    mergedProxies.Items.Add(baseSeq.Items[i].Clone());
-                                }
+                                baseNeedsChainRelay = true;
+                                break;
                             }
                         }
-                        for (int i = 0; i < incNodes.Count; i++)
-                        {
-                            mergedProxies.Items.Add(incNodes[i].Clone());
-                        }
-                        string serializedProxies = SerializeEntry("proxies", false, YamlQuoteStyle.None, mergedProxies, nl);
-                        if (!blockIndexByKey.ContainsKey("proxies") && !rawReplacements.ContainsKey("proxies"))
-                        {
-                            appendedRawKeys.Add("proxies");
-                        }
-                        rawReplacements["proxies"] = serializedProxies;
+                    }
+                }
+                bool finalNeedChainRelay = needChainRelay || baseNeedsChainRelay;
 
-                        // 2. Inject node names into &proxy_groups anchor block if present
-                        if (blockIndexByKey.ContainsKey("proxy_groups"))
+                if (incNodes.Count > 0)
+                {
+                    // 1. Merge enabled custom nodes into proxies:
+                    var mergedProxies = new YamlSeqNode();
+                    if (baseSeqCheck != null)
+                    {
+                        for (int i = 0; i < baseSeqCheck.Items.Count; i++)
                         {
-                            string baseAnchorRaw = baseBlocks[blockIndexByKey["proxy_groups"]].RawText;
-                            rawReplacements["proxy_groups"] = InjectNodesIntoProxyGroupsAnchorBlock(baseAnchorRaw, incNames, nl);
+                            var baseMap = baseSeqCheck.Items[i] as YamlMapNode;
+                            if (baseMap != null)
+                            {
+                                string bName = GetMapScalarValue(baseMap, "name");
+                                if (!string.IsNullOrEmpty(bName) && incNameSet.Contains(bName)) continue;
+                            }
+                            mergedProxies.Items.Add(baseSeqCheck.Items[i].Clone());
                         }
+                    }
+                    for (int i = 0; i < incNodes.Count; i++)
+                    {
+                        mergedProxies.Items.Add(incNodes[i].Clone());
+                    }
+                    string serializedProxies = SerializeEntry("proxies", false, YamlQuoteStyle.None, mergedProxies, nl);
+                    if (!blockIndexByKey.ContainsKey("proxies") && !rawReplacements.ContainsKey("proxies"))
+                    {
+                        appendedRawKeys.Add("proxies");
+                    }
+                    rawReplacements["proxies"] = serializedProxies;
 
-                        // 3. Inject node names into Main Proxy & dynamically add Chain-Relay group if needed
-                        if (blockIndexByKey.ContainsKey("proxy-groups"))
+                    // 2. Inject node names into &proxy_groups anchor block if present
+                    if (blockIndexByKey.ContainsKey("proxy_groups"))
+                    {
+                        string baseAnchorRaw = baseBlocks[blockIndexByKey["proxy_groups"]].RawText;
+                        rawReplacements["proxy_groups"] = InjectNodesIntoProxyGroupsAnchorBlock(baseAnchorRaw, incNames, nl);
+                    }
+
+                    // 3. Inject node names into Main Proxy & dynamically add/remove Chain-Relay group
+                    if (blockIndexByKey.ContainsKey("proxy-groups"))
+                    {
+                        string baseGroupsRaw = baseBlocks[blockIndexByKey["proxy-groups"]].RawText;
+                        rawReplacements["proxy-groups"] = InjectNodesAndRelayIntoProxyGroupsBlock(baseGroupsRaw, incNames, directNodeNames, finalNeedChainRelay, nl);
+                    }
+                }
+                else if (blockIndexByKey.ContainsKey("proxy-groups") && !finalNeedChainRelay)
+                {
+                    string baseGroupsRaw = baseBlocks[blockIndexByKey["proxy-groups"]].RawText;
+                    rawReplacements["proxy-groups"] = InjectNodesAndRelayIntoProxyGroupsBlock(baseGroupsRaw, new List<string>(), new List<string>(), false, nl);
+                }
+            }
+            else if (blockIndexByKey.ContainsKey("proxy-groups"))
+            {
+                // Even when nodes.yaml is empty/deleted, strip orphan Chain-Relay if no base proxy uses it
+                bool baseNeedsChainRelay = false;
+                if (blockIndexByKey.ContainsKey("proxies"))
+                {
+                    YamlMapNode parsedBaseProxiesCheck = ParseTopLevelMap(baseBlocks[blockIndexByKey["proxies"]].RawText);
+                    var baseSeqCheck = parsedBaseProxiesCheck.GetValue("proxies") as YamlSeqNode;
+                    if (baseSeqCheck != null)
+                    {
+                        for (int i = 0; i < baseSeqCheck.Items.Count; i++)
                         {
-                            string baseGroupsRaw = baseBlocks[blockIndexByKey["proxy-groups"]].RawText;
-                            rawReplacements["proxy-groups"] = InjectNodesAndRelayIntoProxyGroupsBlock(baseGroupsRaw, incNames, directNodeNames, needChainRelay, nl);
+                            var baseMap = baseSeqCheck.Items[i] as YamlMapNode;
+                            if (baseMap == null) continue;
+                            if (string.Equals(GetMapScalarValue(baseMap, "dialer-proxy"), "Chain-Relay", StringComparison.OrdinalIgnoreCase))
+                            {
+                                baseNeedsChainRelay = true;
+                                break;
+                            }
                         }
+                    }
+                }
+                if (!baseNeedsChainRelay)
+                {
+                    string baseGroupsRaw = baseBlocks[blockIndexByKey["proxy-groups"]].RawText;
+                    if (baseGroupsRaw.IndexOf("Chain-Relay", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        rawReplacements["proxy-groups"] = InjectNodesAndRelayIntoProxyGroupsBlock(baseGroupsRaw, new List<string>(), new List<string>(), false, nl);
                     }
                 }
             }

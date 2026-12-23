@@ -102,6 +102,70 @@ namespace dekisugiwin.UI.Dialogs
             }
         }
 
+        private sealed class CardEnableToggle : Control
+        {
+            private bool _checked = true;
+            private bool _hover = false;
+
+            public event EventHandler Toggled;
+
+            public bool Checked
+            {
+                get { return _checked; }
+                set { if (_checked != value) { _checked = value; this.Invalidate(); } }
+            }
+
+            public CardEnableToggle()
+            {
+                this.SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.ResizeRedraw,
+                    true);
+                this.UpdateStyles();
+                this.Cursor = Cursors.Hand;
+                this.Size = new Size(28, 16);
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { _hover = true; this.Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { _hover = false; this.Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnClick(EventArgs e)
+            {
+                if (!this.Enabled) return;
+                _checked = !_checked;
+                this.Invalidate();
+                if (Toggled != null) Toggled(this, EventArgs.Empty);
+                base.OnClick(e);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Color parentBg = (this.Parent != null) ? this.Parent.BackColor : ColCardBg;
+                g.Clear(parentBg);
+
+                RectangleF track = new RectangleF(0f, 0.5f, this.Width - 1f, this.Height - 2f);
+                Color trackCol = _checked
+                    ? (_hover ? Theme.ColorStartHover : Theme.ColorStart)
+                    : (_hover ? ColorTranslator.FromHtml("#C2BDB0") : Theme.ColorToggleOff);
+                using (GraphicsPath p = CreateRoundedRect(track, track.Height / 2f))
+                using (SolidBrush br = new SolidBrush(trackCol))
+                {
+                    g.FillPath(br, p);
+                }
+
+                float knob = 11f;
+                float kx = _checked ? (track.Right - knob - 2f) : (track.X + 2f);
+                float ky = track.Y + (track.Height - knob) / 2f;
+                using (SolidBrush kb = new SolidBrush(Color.White))
+                {
+                    g.FillEllipse(kb, kx, ky, knob, knob);
+                }
+            }
+        }
+
         private sealed class MiniTogglePill : Control
         {
             private bool _checked = false;
@@ -162,9 +226,11 @@ namespace dekisugiwin.UI.Dialogs
                 g.Clear(parentBg);
 
                 RectangleF track = new RectangleF(0f, (this.Height - 14f) / 2f, 26f, 14f);
-                Color trackCol = _checked
-                    ? (_hover ? Theme.ColorStopHover : Theme.ColorStop)
-                    : (_hover ? ColorTranslator.FromHtml("#C2BDB0") : Theme.ColorToggleOff);
+                Color trackCol = !this.Enabled
+                    ? ColorTranslator.FromHtml("#DDD9CE")
+                    : (_checked
+                        ? (_hover ? Theme.ColorStopHover : Theme.ColorStop)
+                        : (_hover ? ColorTranslator.FromHtml("#C2BDB0") : Theme.ColorToggleOff));
                 using (GraphicsPath p = CreateRoundedRect(track, 7f))
                 using (SolidBrush br = new SolidBrush(trackCol))
                 {
@@ -174,12 +240,14 @@ namespace dekisugiwin.UI.Dialogs
                 float knob = 10f;
                 float kx = _checked ? (track.Right - knob - 2f) : (track.X + 2f);
                 float ky = track.Y + 2f;
-                using (SolidBrush kb = new SolidBrush(Color.White))
+                using (SolidBrush kb = new SolidBrush(this.Enabled ? Color.White : ColorTranslator.FromHtml("#F5F3EE")))
                 {
                     g.FillEllipse(kb, kx, ky, knob, knob);
                 }
 
-                Color fg = _checked ? Theme.ColorStop : ColMutedText;
+                Color fg = !this.Enabled
+                    ? ColorTranslator.FromHtml("#A6ACB3")
+                    : (_checked ? Theme.ColorStop : ColMutedText);
                 TextRenderer.DrawText(
                     g,
                     _caption,
@@ -242,11 +310,17 @@ namespace dekisugiwin.UI.Dialogs
                 Color parentBg = (this.Parent != null) ? this.Parent.BackColor : ColCardBg;
                 g.Clear(parentBg);
 
-                Color bg = _enabledFlag
-                    ? (_hover ? ColorTranslator.FromHtml("#D4E9DA") : ColBadgeRelayBg)
-                    : (_hover ? ColorTranslator.FromHtml("#DDD9CE") : ColBadgeIdleBg);
-                Color bd = _enabledFlag ? ColBadgeRelayBorder : ColBadgeIdleBorder;
-                Color fg = _enabledFlag ? ColBadgeRelayText : ColMutedText;
+                Color bg = !this.Enabled
+                    ? ColorTranslator.FromHtml("#ECEAE3")
+                    : (_enabledFlag
+                        ? (_hover ? ColorTranslator.FromHtml("#D4E9DA") : ColBadgeRelayBg)
+                        : (_hover ? ColorTranslator.FromHtml("#DDD9CE") : ColBadgeIdleBg));
+                Color bd = !this.Enabled
+                    ? ColorTranslator.FromHtml("#DDD9CE")
+                    : (_enabledFlag ? ColBadgeRelayBorder : ColBadgeIdleBorder);
+                Color fg = !this.Enabled
+                    ? ColorTranslator.FromHtml("#A6ACB3")
+                    : (_enabledFlag ? ColBadgeRelayText : ColMutedText);
 
                 RectangleF r = new RectangleF(0.5f, 0.5f, this.Width - 2f, this.Height - 2f);
                 using (GraphicsPath p = CreateRoundedRect(r, 5f))
@@ -276,9 +350,11 @@ namespace dekisugiwin.UI.Dialogs
             private readonly Font _fontBtn;
             private readonly CrispyButton _btnEdit;
             private readonly CrispyButton _btnDel;
+            private readonly CardEnableToggle _tglEnabled;
             private readonly MiniTogglePill _tglRelay;
             private readonly UdpPillButton _btnUdp;
 
+            public Control EnableToggleControl { get { return _tglEnabled; } }
             public event EventHandler EditRequested;
             public event EventHandler DeleteRequested;
             public event EventHandler StateChanged;
@@ -290,10 +366,22 @@ namespace dekisugiwin.UI.Dialogs
                 _fontMeta = fontMeta;
                 _fontBtn = fontBtn;
                 this.DoubleBuffered = true;
-                this.BackColor = ColCardBg;
+                this.BackColor = _entry.Enabled ? ColCardBg : ColorTranslator.FromHtml("#F4F2EC");
                 this.Width = width;
                 this.Height = 102;
                 this.Padding = new Padding(0);
+
+                _tglEnabled = new CardEnableToggle
+                {
+                    Checked = _entry.Enabled
+                };
+                _tglEnabled.Toggled += (s, e) =>
+                {
+                    _entry.Enabled = _tglEnabled.Checked;
+                    ApplyEnabledVisualState();
+                    if (StateChanged != null) StateChanged(this, EventArgs.Empty);
+                };
+                this.Controls.Add(_tglEnabled);
 
                 _tglRelay = new MiniTogglePill
                 {
@@ -346,12 +434,27 @@ namespace dekisugiwin.UI.Dialogs
                 _btnDel.Click += (s, e) => { if (DeleteRequested != null) DeleteRequested(this, EventArgs.Empty); };
                 this.Controls.Add(_btnDel);
 
+                ApplyEnabledVisualState();
                 LayoutCardControls();
+            }
+
+            private void ApplyEnabledVisualState()
+            {
+                bool on = _entry.Enabled;
+                this.BackColor = on ? ColCardBg : ColorTranslator.FromHtml("#F4F2EC");
+                _tglRelay.Enabled = on;
+                _btnUdp.Enabled = on;
+                _tglEnabled.Invalidate();
+                _tglRelay.Invalidate();
+                _btnUdp.Invalidate();
+                this.Invalidate();
             }
 
             private void LayoutCardControls()
             {
-                if (_tglRelay == null || _btnUdp == null || _btnEdit == null || _btnDel == null) return;
+                if (_tglEnabled == null || _tglRelay == null || _btnUdp == null || _btnEdit == null || _btnDel == null) return;
+                _tglEnabled.Bounds = new Rectangle(Math.Max(40, this.Width - 36), 8, 28, 16);
+
                 int row3PadX = 8;
                 int udpW = 58;
                 int row3Gap = 3;
@@ -377,9 +480,14 @@ namespace dekisugiwin.UI.Dialogs
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.Clear(this.Parent != null ? this.Parent.BackColor : Theme.ColorPanelBg);
 
+                bool on = _entry.Enabled;
+                Color cardFill = on ? ColCardBg : ColorTranslator.FromHtml("#F4F2EC");
+                Color titleCol = on ? Theme.ColorText : ColorTranslator.FromHtml("#8B929A");
+                Color metaCol = on ? ColMutedText : ColorTranslator.FromHtml("#A6ACB3");
+
                 RectangleF r = new RectangleF(0.5f, 0.5f, this.Width - 2f, this.Height - 2f);
                 using (GraphicsPath p = CreateRoundedRect(r, 8f))
-                using (SolidBrush br = new SolidBrush(ColCardBg))
+                using (SolidBrush br = new SolidBrush(cardFill))
                 using (Pen pn = new Pen(Theme.ColorPanelBorder, 1f))
                 {
                     g.FillPath(br, p);
@@ -387,12 +495,12 @@ namespace dekisugiwin.UI.Dialogs
                 }
 
                 // Subtle divider above toggle row
-                using (Pen div = new Pen(ColorTranslator.FromHtml("#EFECE4"), 1f))
+                using (Pen div = new Pen(ColorTranslator.FromHtml(on ? "#EFECE4" : "#E5E2D9"), 1f))
                 {
                     g.DrawLine(div, 10, 45, this.Width - 10, 45);
                 }
 
-                int textMaxW = Math.Max(30, this.Width - 39);
+                int textMaxW = Math.Max(30, this.Width - 69);
                 BadgeKind bKind = NodeBadgeHelper.DetectKind(_entry.Name, _entry.Type);
                 NodeBadgeHelper.DrawBadge(g, 10f, 9f, 14f, bKind);
                 string titleText = NodeBadgeHelper.CleanNodeName(_entry.Name);
@@ -402,7 +510,7 @@ namespace dekisugiwin.UI.Dialogs
                     titleText,
                     _fontTitle,
                     new Rectangle(29, 7, textMaxW, 18),
-                    Theme.ColorText,
+                    titleCol,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
 
                 string endpoint = string.IsNullOrEmpty(_entry.Server)
@@ -413,7 +521,7 @@ namespace dekisugiwin.UI.Dialogs
                     endpoint,
                     _fontMeta,
                     new Rectangle(10, 26, Math.Max(40, this.Width - 20), 15),
-                    ColMutedText,
+                    metaCol,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
             }
         }
@@ -606,7 +714,12 @@ namespace dekisugiwin.UI.Dialogs
                 {
                     Location = new Point(14, 44),
                     Size = new Size(700, 102),
-                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    PlaceholderText =
+                        "粘贴分享链接 (vless://, ss://, hy2://...), 家宽 (ip:port:user:pass) 或 Clash YAML\n" +
+                        "Paste URI links (vless://, ss://, hy2://...), ip:port:user:pass, or Clash YAML\n" +
+                        "节点名含地区词 (如 US / JP / 香港) 将自动匹配国旗图标\n" +
+                        "Region keywords in node name (e.g. US / JP / HK) auto-match flag badges"
                 };
                 cardImport.Controls.Add(txtImport);
 
@@ -687,16 +800,26 @@ namespace dekisugiwin.UI.Dialogs
                 Action updateSummaries = () =>
                 {
                     int total = entries.Count;
-                    int relay = 0;
+                    int enabledCount = 0;
+                    int activeRelay = 0;
                     for (int i = 0; i < total; i++)
                     {
-                        if (entries[i].UseChainRelay) relay++;
+                        if (!entries[i].Enabled) continue;
+                        enabledCount++;
+                        if (entries[i].UseChainRelay) activeRelay++;
                     }
-                    lblListSummary.Text = "Total " + total + " · Relay " + relay;
-                    if (relay > 0)
+                    if (enabledCount == total)
+                    {
+                        lblListSummary.Text = "Total " + total + " · Relay " + activeRelay;
+                    }
+                    else
+                    {
+                        lblListSummary.Text = "Active " + enabledCount + "/" + total + " · Relay " + activeRelay;
+                    }
+                    if (activeRelay > 0)
                     {
                         badgeRelay.Active = true;
-                        badgeRelay.LabelText = "Chain-Relay Active (" + relay + ")";
+                        badgeRelay.LabelText = "Chain-Relay Active (" + activeRelay + ")";
                     }
                     else
                     {
@@ -781,6 +904,7 @@ namespace dekisugiwin.UI.Dialogs
                             tipText += "\n前置 / Dialer: " + item.DialerProxy;
                         }
                         cardTip.SetToolTip(card, tipText);
+                        cardTip.SetToolTip(card.EnableToggleControl, "启用/停用该节点 / Enable or disable node");
                         card.StateChanged += (s, e) => updateSummaries();
                         card.DeleteRequested += (s, e) =>
                         {
@@ -828,6 +952,7 @@ namespace dekisugiwin.UI.Dialogs
                                 target.Name);
                             if (okEdit && updatedEntry != null)
                             {
+                                updatedEntry.Enabled = target.Enabled;
                                 entries[capturedIdx] = updatedEntry;
                                 rebuildCards();
                             }

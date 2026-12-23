@@ -496,8 +496,8 @@ namespace dekisugiwin.UI.Dialogs
         private sealed class BadgeTitleLabel : Control
         {
             private readonly string _prefix;
-            private readonly string _badgeName;
-            private readonly BadgeKind _badgeKind;
+            private string _badgeName;
+            private BadgeKind _badgeKind;
             private readonly Font _font;
             private readonly Color _foreColor;
             private readonly Color _backColor;
@@ -518,6 +518,16 @@ namespace dekisugiwin.UI.Dialogs
                     true);
                 this.UpdateStyles();
                 this.TabStop = false;
+            }
+
+            public void UpdateBadge(string badgeSourceName)
+            {
+                string src = badgeSourceName ?? "";
+                string clean = NodeBadgeHelper.CleanNodeName(src);
+                if (string.IsNullOrEmpty(clean)) clean = src.Trim();
+                _badgeKind = NodeBadgeHelper.DetectKind(src, "NODE");
+                _badgeName = clean;
+                this.Invalidate();
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -556,11 +566,336 @@ namespace dekisugiwin.UI.Dialogs
             }
         }
 
+        private sealed class FlagPickerButton : Control
+        {
+            private bool _hover = false;
+            private bool _pressed = false;
+            private readonly Font _fontZh;
+            private readonly Font _fontEn;
+
+            public FlagPickerButton(Font fontBtn)
+            {
+                this.SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.ResizeRedraw,
+                    true);
+                this.UpdateStyles();
+                this.Cursor = Cursors.Hand;
+                this.Name = "btnFlagPicker";
+                _fontZh = new Font(fontBtn.FontFamily, fontBtn.Size, FontStyle.Bold, GraphicsUnit.Point);
+                _fontEn = new Font(fontBtn.FontFamily, Math.Max(6.75f, fontBtn.Size - 1.25f), FontStyle.Regular, GraphicsUnit.Point);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    try { _fontZh.Dispose(); } catch { }
+                    try { _fontEn.Dispose(); } catch { }
+                }
+                base.Dispose(disposing);
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { _hover = true; this.Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; this.Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _pressed = true; this.Invalidate(); } base.OnMouseDown(e); }
+            protected override void OnMouseUp(MouseEventArgs e) { if (_pressed) { _pressed = false; this.Invalidate(); } base.OnMouseUp(e); }
+
+            private static System.Drawing.Drawing2D.GraphicsPath RoundPath(RectangleF r, float radius)
+            {
+                var p = new System.Drawing.Drawing2D.GraphicsPath();
+                float d = radius * 2f;
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                return p;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.Clear(this.Parent != null ? this.Parent.BackColor : Theme.ColorBg);
+
+                float shOff = 2.5f;
+                float pressOff = _pressed ? 1.5f : 0f;
+                Color fill = !this.Enabled
+                    ? Color.FromArgb(170, 176, 182)
+                    : (_hover ? Theme.ColorPrimaryHover : Theme.ColorPrimary);
+                Color shadowCol = this.Enabled ? Color.FromArgb(32, 28, 48) : Color.FromArgb(60, 32, 28, 48);
+
+                RectangleF shadowRect = new RectangleF(0.5f, shOff + 0.5f, this.Width - 2f, this.Height - shOff - 1.5f);
+                RectangleF bodyRect = new RectangleF(0.5f, 0.5f + pressOff, this.Width - 2f, this.Height - shOff - 1.5f);
+
+                using (var sp = RoundPath(shadowRect, 8f))
+                using (var sb = new SolidBrush(shadowCol))
+                {
+                    g.FillPath(sb, sp);
+                }
+                using (var bp = RoundPath(bodyRect, 8f))
+                using (var bb = new SolidBrush(fill))
+                {
+                    g.FillPath(bb, bp);
+                }
+
+                float badgeSize = 16f;
+                float bx = bodyRect.X + 12f;
+                float by = bodyRect.Y + (bodyRect.Height - badgeSize) / 2f;
+                NodeBadgeHelper.DrawBadge(g, bx, by, badgeSize, BadgeKind.UnitedStates);
+
+                int textX = (int)(bx + badgeSize + 8f);
+                int textW = Math.Max(20, (int)bodyRect.Right - textX - 8);
+                int row1Y = (int)bodyRect.Y + 4;
+                int row2Y = (int)bodyRect.Y + (int)(bodyRect.Height / 2f) - 1;
+                TextRenderer.DrawText(g, "旗帜", _fontZh, new Rectangle(textX, row1Y, textW, 16), Color.White, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                TextRenderer.DrawText(g, "Flag", _fontEn, new Rectangle(textX, row2Y, textW, 15), Color.FromArgb(232, 238, 244), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            }
+        }
+
+        internal sealed class FlagPickerPopupControl : Control
+        {
+            private const int Cols = 6;
+            private const int Rows = 5;
+            private const int CellW = 48;
+            private const int CellH = 42;
+            private const int Pad = 6;
+            private const int FooterH = 24;
+
+            private int _hoverIdx = -1;
+            private readonly Font _fontCode;
+            private readonly Font _fontFooter;
+            public event Action<EmojiBadgeCatalogItem> ItemPicked;
+
+            public FlagPickerPopupControl()
+            {
+                this.SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.ResizeRedraw,
+                    true);
+                this.UpdateStyles();
+                this.Cursor = Cursors.Hand;
+                this.BackColor = Color.White;
+                this.Size = new Size(Cols * CellW + Pad * 2, Rows * CellH + Pad * 2 + FooterH);
+                _fontCode = DpiFont.Get("Consolas", 7.25f, FontStyle.Bold);
+                _fontFooter = DpiFont.Get("Microsoft YaHei UI", 7.5f, FontStyle.Regular);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    try { _fontCode.Dispose(); } catch { }
+                    try { _fontFooter.Dispose(); } catch { }
+                }
+                base.Dispose(disposing);
+            }
+
+            private int HitTestCell(Point pt)
+            {
+                int gx = pt.X - Pad;
+                int gy = pt.Y - Pad;
+                if (gx < 0 || gy < 0 || gx >= Cols * CellW || gy >= Rows * CellH) return -1;
+                int col = gx / CellW;
+                int row = gy / CellH;
+                int idx = row * Cols + col;
+                return (idx >= 0 && idx < NodeBadgeHelper.FlagPickerItems.Length) ? idx : -1;
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                int idx = HitTestCell(e.Location);
+                if (idx != _hoverIdx)
+                {
+                    _hoverIdx = idx;
+                    this.Invalidate();
+                }
+                base.OnMouseMove(e);
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                if (_hoverIdx != -1)
+                {
+                    _hoverIdx = -1;
+                    this.Invalidate();
+                }
+                base.OnMouseLeave(e);
+            }
+
+            protected override void OnMouseClick(MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    int idx = HitTestCell(e.Location);
+                    if (idx >= 0 && idx < NodeBadgeHelper.FlagPickerItems.Length && ItemPicked != null)
+                    {
+                        ItemPicked(NodeBadgeHelper.FlagPickerItems[idx]);
+                    }
+                }
+                base.OnMouseClick(e);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.Clear(Color.White);
+
+                Color hoverBg = ColorTranslator.FromHtml("#EAE5DA");
+                Color borderCol = Theme.ColorPanelBorder;
+                Color footerBg = ColorTranslator.FromHtml("#F5F3EE");
+                Color mutedCol = ColorTranslator.FromHtml("#6B727A");
+
+                var items = NodeBadgeHelper.FlagPickerItems;
+                using (SolidBrush hBrush = new SolidBrush(hoverBg))
+                using (Pen hPen = new Pen(ColorTranslator.FromHtml("#D1CCC0"), 1f))
+                {
+                    for (int i = 0; i < items.Length && i < Cols * Rows; i++)
+                    {
+                        int col = i % Cols;
+                        int row = i / Cols;
+                        Rectangle cell = new Rectangle(Pad + col * CellW, Pad + row * CellH, CellW, CellH);
+                        if (i == _hoverIdx)
+                        {
+                            Rectangle hr = new Rectangle(cell.X + 2, cell.Y + 2, cell.Width - 4, cell.Height - 4);
+                            using (var hp = new System.Drawing.Drawing2D.GraphicsPath())
+                            {
+                                float d = 10f;
+                                hp.AddArc(hr.X, hr.Y, d, d, 180, 90);
+                                hp.AddArc(hr.Right - d, hr.Y, d, d, 270, 90);
+                                hp.AddArc(hr.Right - d, hr.Bottom - d, d, d, 0, 90);
+                                hp.AddArc(hr.X, hr.Bottom - d, d, d, 90, 90);
+                                hp.CloseFigure();
+                                g.FillPath(hBrush, hp);
+                                g.DrawPath(hPen, hp);
+                            }
+                        }
+
+                        float bSize = 16f;
+                        float bx = cell.X + (cell.Width - bSize) / 2f;
+                        float by = cell.Y + 7f;
+                        NodeBadgeHelper.DrawBadge(g, bx, by, bSize, items[i].Kind);
+
+                        TextRenderer.DrawText(
+                            g,
+                            items[i].Code,
+                            _fontCode,
+                            new Rectangle(cell.X, cell.Y + 25, cell.Width, 14),
+                            Theme.ColorText,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                    }
+                }
+
+                Rectangle footerRect = new Rectangle(0, this.Height - FooterH, this.Width, FooterH);
+                using (SolidBrush fb = new SolidBrush(footerBg))
+                using (Pen fp = new Pen(borderCol, 1f))
+                {
+                    g.FillRectangle(fb, footerRect);
+                    g.DrawLine(fp, 0, footerRect.Y, this.Width, footerRect.Y);
+                }
+
+                string footerText = "点击设置 name: 图标 / Click to set name: icon";
+                if (_hoverIdx >= 0 && _hoverIdx < items.Length)
+                {
+                    EmojiBadgeCatalogItem hi = items[_hoverIdx];
+                    footerText = hi.LabelZh + " / " + hi.LabelEn + " (" + hi.Code + ")";
+                }
+                TextRenderer.DrawText(
+                    g,
+                    footerText,
+                    _fontFooter,
+                    new Rectangle(8, footerRect.Y, this.Width - 16, footerRect.Height),
+                    mutedCol,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+
+                using (Pen bp = new Pen(borderCol, 1f))
+                {
+                    g.DrawRectangle(bp, 0, 0, this.Width - 1, this.Height - 1);
+                }
+            }
+        }
+
+        public static string ApplyEmojiToNameLineText(string yamlText, string emoji, out string updatedNodeName)
+        {
+            updatedNodeName = "";
+            if (string.IsNullOrEmpty(yamlText) || string.IsNullOrEmpty(emoji)) return null;
+
+            string normalized = NormalizeToLf(yamlText);
+            string[] lines = normalized.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                Match m = Regex.Match(lines[i], @"^([ \t]*name[ \t]*:[ \t]*)(.*)$");
+                if (!m.Success) continue;
+
+                string prefix = m.Groups[1].Value;
+                string rawVal = m.Groups[2].Value;
+                string trimmedRight = rawVal.TrimEnd();
+                string quote = "";
+                string trailingComment = "";
+                string inner = trimmedRight;
+
+                if (trimmedRight.Length >= 2 && (trimmedRight[0] == '"' || trimmedRight[0] == '\''))
+                {
+                    char q = trimmedRight[0];
+                    int closeIdx = -1;
+                    for (int k = 1; k < trimmedRight.Length; k++)
+                    {
+                        if (q == '"' && trimmedRight[k] == '\\' && k + 1 < trimmedRight.Length) { k++; continue; }
+                        if (trimmedRight[k] == q)
+                        {
+                            if (q == '\'' && k + 1 < trimmedRight.Length && trimmedRight[k + 1] == '\'') { k++; continue; }
+                            closeIdx = k;
+                            break;
+                        }
+                    }
+                    if (closeIdx > 0)
+                    {
+                        quote = q.ToString();
+                        inner = trimmedRight.Substring(1, closeIdx - 1);
+                        trailingComment = trimmedRight.Substring(closeIdx + 1);
+                    }
+                }
+                else
+                {
+                    int hashIdx = FindInlineCommentStart(trimmedRight, 0);
+                    if (hashIdx >= 0)
+                    {
+                        trailingComment = trimmedRight.Substring(hashIdx);
+                        inner = trimmedRight.Substring(0, hashIdx).TrimEnd();
+                    }
+                }
+
+                string innerTrim = inner.TrimStart();
+                int eLen;
+                BadgeKind eKind;
+                if (NodeBadgeHelper.TryParseEmojiBadge(innerTrim, 0, out eLen, out eKind))
+                {
+                    innerTrim = innerTrim.Substring(eLen).TrimStart();
+                }
+
+                string newInner = string.IsNullOrEmpty(innerTrim) ? emoji : (emoji + " " + innerTrim);
+                updatedNodeName = newInner;
+                lines[i] = prefix + quote + newInner + quote + (string.IsNullOrEmpty(trailingComment) ? "" : trailingComment);
+                return string.Join("\n", lines);
+            }
+
+            return null;
+        }
+
         internal sealed class YamlRichTextBox : RichTextBox
         {
             public event EventHandler ViewportChanged;
             public Action OnPlainPasteRequested;
             public bool HasOverlayBadges { get; private set; }
+            public string PlaceholderText { get; set; }
+            private bool _wasEmpty = true;
+            private static readonly Color ColPlaceholder = ColorTranslator.FromHtml("#9CA2AA");
 
             protected override CreateParams CreateParams
             {
@@ -778,9 +1113,53 @@ namespace dekisugiwin.UI.Dialogs
                 }
             }
 
+            private void DrawPlaceholder(Graphics g)
+            {
+                if (string.IsNullOrEmpty(PlaceholderText) || !string.IsNullOrEmpty(this.Text)) return;
+                Rectangle rect = new Rectangle(4, 2, Math.Max(20, this.ClientSize.Width - 8), Math.Max(18, this.ClientSize.Height - 4));
+                using (Font fPh = DpiFont.Get("Microsoft YaHei UI", 8.5f, FontStyle.Regular))
+                {
+                    TextRenderer.DrawText(
+                        g,
+                        PlaceholderText,
+                        fPh,
+                        rect,
+                        ColPlaceholder,
+                        TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                }
+            }
+
+            private void DrawPlaceholderToWindow()
+            {
+                if (string.IsNullOrEmpty(PlaceholderText) || !string.IsNullOrEmpty(this.Text) || this.IsDisposed || !this.IsHandleCreated) return;
+                bool hidCaret = false;
+                try
+                {
+                    if (this.Focused) hidCaret = HideCaret(this.Handle);
+                    using (Graphics g = Graphics.FromHwnd(this.Handle))
+                    {
+                        DrawPlaceholder(g);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    if (hidCaret)
+                    {
+                        try { ShowCaret(this.Handle); } catch { }
+                    }
+                }
+            }
+
             protected override void OnTextChanged(EventArgs e)
             {
-                HasOverlayBadges = ContainsOverlayBadges(this.Text);
+                bool isEmpty = string.IsNullOrEmpty(this.Text);
+                HasOverlayBadges = !isEmpty && ContainsOverlayBadges(this.Text);
+                if (isEmpty != _wasEmpty)
+                {
+                    _wasEmpty = isEmpty;
+                    if (this.IsHandleCreated && !this.IsDisposed) this.Invalidate();
+                }
                 base.OnTextChanged(e);
             }
 
@@ -814,20 +1193,22 @@ namespace dekisugiwin.UI.Dialogs
                 base.WndProc(ref m);
                 if (m.Msg == WM_PAINT)
                 {
-                    if (HasOverlayBadges && this.IsHandleCreated)
+                    if (this.IsHandleCreated)
                     {
-                        DrawOverlayBadgesToWindow();
+                        if (HasOverlayBadges) DrawOverlayBadgesToWindow();
+                        else if (string.IsNullOrEmpty(this.Text) && !string.IsNullOrEmpty(PlaceholderText)) DrawPlaceholderToWindow();
                     }
                 }
                 else if (m.Msg == WM_PRINTCLIENT)
                 {
-                    if (HasOverlayBadges && m.WParam != IntPtr.Zero && this.IsHandleCreated)
+                    if (m.WParam != IntPtr.Zero && this.IsHandleCreated)
                     {
                         try
                         {
                             using (Graphics g = Graphics.FromHdc(m.WParam))
                             {
-                                DrawOverlayBadges(g);
+                                if (HasOverlayBadges) DrawOverlayBadges(g);
+                                else if (string.IsNullOrEmpty(this.Text) && !string.IsNullOrEmpty(PlaceholderText)) DrawPlaceholder(g);
                             }
                         }
                         catch { }
@@ -1323,6 +1704,8 @@ namespace dekisugiwin.UI.Dialogs
                 };
                 pnlTop.Controls.Add(topDivider);
 
+                BadgeTitleLabel lblBadgeTitleRef = null;
+                string badgePrefixRef = "";
                 if (!string.IsNullOrWhiteSpace(headerBadgeSource))
                 {
                     string displayTitle = string.IsNullOrEmpty(title) ? "编辑覆写配置 / Edit Override" : title;
@@ -1339,14 +1722,15 @@ namespace dekisugiwin.UI.Dialogs
                         prefix = NodeBadgeHelper.CleanNodeName(displayTitle);
                         if (string.Equals(prefix, cleanBadgeName, StringComparison.Ordinal)) prefix = "";
                     }
+                    badgePrefixRef = prefix;
                     BadgeKind headerKind = NodeBadgeHelper.DetectKind(headerBadgeSource, "NODE");
-                    BadgeTitleLabel lblBadgeTitle = new BadgeTitleLabel(prefix, cleanBadgeName, headerKind, fontTitle, cText, cBg)
+                    lblBadgeTitleRef = new BadgeTitleLabel(prefix, cleanBadgeName, headerKind, fontTitle, cText, cBg)
                     {
                         Location = new Point(16, hasSubtitle ? 8 : 10),
                         Size = new Size(648, 22),
                         Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
                     };
-                    pnlTop.Controls.Add(lblBadgeTitle);
+                    pnlTop.Controls.Add(lblBadgeTitleRef);
                 }
                 else
                 {
@@ -1422,6 +1806,8 @@ namespace dekisugiwin.UI.Dialogs
                 pnlBottom.Controls.Add(btnPrimaryLeft);
 
                 CrispyButton btnClear = null;
+                FlagPickerButton btnFlagPicker = null;
+                ToolStripDropDown flagDropDown = null;
                 if (!isWholeBlockMode)
                 {
                     btnClear = new CrispyButton
@@ -1438,6 +1824,16 @@ namespace dekisugiwin.UI.Dialogs
                         Font = fontBtn
                     };
                     pnlBottom.Controls.Add(btnClear);
+                }
+                else if (lblBadgeTitleRef != null)
+                {
+                    btnFlagPicker = new FlagPickerButton(fontBtn)
+                    {
+                        Location = new Point(240, 9),
+                        Size = new Size(104, 38),
+                        Anchor = AnchorStyles.Top | AnchorStyles.Left
+                    };
+                    pnlBottom.Controls.Add(btnFlagPicker);
                 }
 
                 Label lblCaretPos = new Label
@@ -1482,10 +1878,66 @@ namespace dekisugiwin.UI.Dialogs
                     editor.ReadOnly = busy;
                     btnPrimaryLeft.Enabled = !busy;
                     if (btnClear != null) btnClear.Enabled = !busy;
+                    if (btnFlagPicker != null) btnFlagPicker.Enabled = !busy;
                     btnSave.Enabled = !busy;
                     btnSave.Text = busy ? "⏳ 校验中\nValidating" : "✅ 保存\nSave";
                     btnSave.Invalidate();
                 };
+
+                if (btnFlagPicker != null)
+                {
+                    var pickerCtl = new FlagPickerPopupControl();
+                    var host = new ToolStripControlHost(pickerCtl)
+                    {
+                        Margin = Padding.Empty,
+                        Padding = Padding.Empty,
+                        AutoSize = false,
+                        Size = pickerCtl.Size
+                    };
+                    flagDropDown = new ToolStripDropDown
+                    {
+                        Margin = Padding.Empty,
+                        Padding = Padding.Empty,
+                        AutoClose = true,
+                        DropShadowEnabled = true
+                    };
+                    flagDropDown.Items.Add(host);
+
+                    pickerCtl.ItemPicked += (EmojiBadgeCatalogItem picked) =>
+                    {
+                        flagDropDown.Close();
+                        if (isSaving || picked == null) return;
+                        string updatedName;
+                        editor.ApplyEmojiToNameOrCaret(picked.Emoji, out updatedName);
+                        if (!string.IsNullOrEmpty(updatedName) && lblBadgeTitleRef != null)
+                        {
+                            lblBadgeTitleRef.UpdateBadge(updatedName);
+                            string cleanTitle = NodeBadgeHelper.CleanNodeName(updatedName);
+                            if (string.IsNullOrEmpty(cleanTitle)) cleanTitle = updatedName;
+                            dlg.Text = string.IsNullOrEmpty(badgePrefixRef) ? cleanTitle : (badgePrefixRef + " " + cleanTitle);
+                        }
+                        editor.FocusEditor();
+                    };
+
+                    btnFlagPicker.Click += (s, e) =>
+                    {
+                        if (isSaving) return;
+                        if (flagDropDown.Visible)
+                        {
+                            flagDropDown.Close();
+                            return;
+                        }
+                        Point btnScreen = btnFlagPicker.PointToScreen(Point.Empty);
+                        int popY = btnScreen.Y - pickerCtl.Height - 4;
+                        Rectangle work = Screen.FromControl(btnFlagPicker).WorkingArea;
+                        if (popY < work.Top + 4)
+                        {
+                            popY = btnScreen.Y + btnFlagPicker.Height + 4;
+                        }
+                        int popX = Math.Max(work.Left + 4, Math.Min(btnScreen.X, work.Right - pickerCtl.Width - 4));
+                        flagDropDown.Show(new Point(popX, popY));
+                    };
+                }
 
                 Action triggerSave = () =>
                 {
@@ -1563,6 +2015,11 @@ namespace dekisugiwin.UI.Dialogs
                         if (r != DialogResult.Yes) return;
                     }
                     editor.SetContentProgrammatic(tpl, tpl.Length, 0, false);
+                    if (lblBadgeTitleRef != null && !string.IsNullOrWhiteSpace(headerBadgeSource))
+                    {
+                        lblBadgeTitleRef.UpdateBadge(headerBadgeSource);
+                        dlg.Text = cleanedWinTitle;
+                    }
                     editor.FocusEditor();
                 };
 
@@ -1594,6 +2051,10 @@ namespace dekisugiwin.UI.Dialogs
                     {
                         e.Cancel = true;
                         return;
+                    }
+                    if (flagDropDown != null)
+                    {
+                        try { flagDropDown.Close(); flagDropDown.Dispose(); } catch { }
                     }
                     editor.StopTimers();
                 };
@@ -1648,6 +2109,43 @@ namespace dekisugiwin.UI.Dialogs
         {
             get { return _editor != null && _editor.ReadOnly; }
             set { if (_editor != null) _editor.ReadOnly = value; }
+        }
+
+        public string PlaceholderText
+        {
+            get { return _editor != null ? (_editor.PlaceholderText ?? "") : ""; }
+            set { if (_editor != null) { _editor.PlaceholderText = value ?? ""; if (_editor.IsHandleCreated) _editor.Invalidate(); } }
+        }
+
+        public void ApplyEmojiToNameOrCaret(string emoji, out string updatedNodeName)
+        {
+            updatedNodeName = "";
+            if (_editor == null || _editor.IsDisposed || _editor.ReadOnly || string.IsNullOrEmpty(emoji)) return;
+            string current = YamlEditorDialog.NormalizeToLf(_editor.Text ?? "");
+            string replaced = YamlEditorDialog.ApplyEmojiToNameLineText(current, emoji, out updatedNodeName);
+            if (replaced != null)
+            {
+                RecordUndo();
+                int caret = Math.Max(0, Math.Min(_editor.SelectionStart, replaced.Length));
+                ReplaceAllText(replaced, caret, 0);
+                RecordUndo();
+            }
+            else
+            {
+                RecordUndo();
+                bool prevProg = _isProgrammaticEdit;
+                _isProgrammaticEdit = true;
+                try
+                {
+                    _editor.SelectedText = emoji + " ";
+                }
+                finally
+                {
+                    _isProgrammaticEdit = prevProg;
+                }
+                RecordUndo();
+                RehighlightNow(true);
+            }
         }
 
         public string CodeText

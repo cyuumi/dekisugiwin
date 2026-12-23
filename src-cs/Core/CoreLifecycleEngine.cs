@@ -1058,8 +1058,9 @@ namespace dekisugiwin.Core
         try {
             string nodesYaml = ReadOverridePartText("nodes");
             List<CustomNodeEntry> list = CustomNodeParser.ParseNodesYamlFile(nodesYaml);
-            totalCount = list.Count;
             for (int i = 0; i < list.Count; i++) {
+                if (!list[i].Enabled) continue;
+                totalCount++;
                 if (list[i].UseChainRelay) relayCount++;
             }
         } catch {}

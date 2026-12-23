@@ -14,6 +14,7 @@ namespace dekisugiwin.Core
         public string Type { get; set; }
         public string Server { get; set; }
         public string Port { get; set; }
+        public bool Enabled { get; set; }
         public bool UseChainRelay { get; set; }
         public string DialerProxy { get; set; }
         public bool UdpEnabled { get; set; }
@@ -25,6 +26,7 @@ namespace dekisugiwin.Core
             Type = "";
             Server = "";
             Port = "";
+            Enabled = true;
             UseChainRelay = false;
             DialerProxy = "";
             UdpEnabled = true;
@@ -39,6 +41,7 @@ namespace dekisugiwin.Core
                 Type = this.Type,
                 Server = this.Server,
                 Port = this.Port,
+                Enabled = this.Enabled,
                 UseChainRelay = this.UseChainRelay,
                 DialerProxy = this.DialerProxy,
                 UdpEnabled = this.UdpEnabled,
@@ -50,6 +53,7 @@ namespace dekisugiwin.Core
     public static class CustomNodeParser
     {
         public const string ChainRelayGroupName = "Chain-Relay";
+        public const string DisabledMetaKey = "x-dekisugi-disabled";
 
         private static readonly HashSet<string> ReservedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -227,6 +231,10 @@ namespace dekisugiwin.Core
         private static CustomNodeEntry BuildEntryFromMap(YamlMapNode map)
         {
             EnsureSafeStringScalars(map);
+            string disabledStr = GetScalarString(map, DisabledMetaKey);
+            bool isEnabled = !ParseBoolFlag(disabledStr, false);
+            map.RemoveKey(DisabledMetaKey);
+
             string rawBlock = YamlMergeEngine.SerializeNodeAsBlockYaml(map, "\n").TrimEnd('\r', '\n');
             string dialer = GetScalarString(map, "dialer-proxy");
             string udpStr = GetScalarString(map, "udp");
@@ -238,6 +246,7 @@ namespace dekisugiwin.Core
                 Type = GetScalarString(map, "type").Trim().ToLowerInvariant(),
                 Server = GetScalarString(map, "server").Trim(),
                 Port = GetScalarString(map, "port").Trim(),
+                Enabled = isEnabled,
                 UseChainRelay = string.Equals(dialer.Trim(), ChainRelayGroupName, StringComparison.OrdinalIgnoreCase),
                 DialerProxy = dialer.Trim(),
                 UdpEnabled = udpVal,
@@ -248,6 +257,7 @@ namespace dekisugiwin.Core
         public static void SyncFlagsToRawYaml(CustomNodeEntry entry)
         {
             if (entry == null) return;
+            bool preservedEnabled = entry.Enabled;
             YamlMapNode map = YamlMergeEngine.ParseTopLevelMap(entry.RawYaml ?? "");
             EnsureSafeStringScalars(map);
             SetBool(map, "udp", entry.UdpEnabled);
@@ -267,6 +277,7 @@ namespace dekisugiwin.Core
             entry.Type = refreshed.Type;
             entry.Server = refreshed.Server;
             entry.Port = refreshed.Port;
+            entry.Enabled = preservedEnabled;
             entry.UseChainRelay = refreshed.UseChainRelay;
             entry.DialerProxy = refreshed.DialerProxy;
             entry.UdpEnabled = refreshed.UdpEnabled;
@@ -314,6 +325,14 @@ namespace dekisugiwin.Core
                         continue;
                     }
                     EnsureSafeStringScalars(map);
+                    if (!entry.Enabled)
+                    {
+                        SetBool(map, DisabledMetaKey, true);
+                    }
+                    else
+                    {
+                        map.RemoveKey(DisabledMetaKey);
+                    }
                     seq.Items.Add(map);
                 }
                 catch { }

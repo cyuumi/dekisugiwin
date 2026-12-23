@@ -401,7 +401,59 @@ public enum BadgeKind {
     Ai, Apple, YouTube, Telegram, GitHub, BiliBili, Twitter, Spotify, Netflix, Xiaohongshu, Douyin, WeChat, Alipay,
     DefaultNode, DefaultGroup
 }
+public sealed class EmojiBadgeCatalogItem {
+    public BadgeKind Kind { get; private set; }
+    public string Code { get; private set; }
+    public string Emoji { get; private set; }
+    public string LabelZh { get; private set; }
+    public string LabelEn { get; private set; }
+
+    public EmojiBadgeCatalogItem(BadgeKind kind, string code, string emoji, string labelZh, string labelEn) {
+        Kind = kind;
+        Code = code;
+        Emoji = emoji;
+        LabelZh = labelZh;
+        LabelEn = labelEn;
+    }
+}
 public class NodeBadgeHelper {
+    private static string MakeFlagEmoji(char c1, char c2) {
+        char lo1 = (char)(0xDDE6 + (c1 - 'A'));
+        char lo2 = (char)(0xDDE6 + (c2 - 'A'));
+        return new string(new char[] { '\uD83C', lo1, '\uD83C', lo2 });
+    }
+    public static readonly EmojiBadgeCatalogItem[] FlagPickerItems = new EmojiBadgeCatalogItem[] {
+        new EmojiBadgeCatalogItem(BadgeKind.UnitedStates, "US", MakeFlagEmoji('U', 'S'), "美国", "United States"),
+        new EmojiBadgeCatalogItem(BadgeKind.Japan, "JP", MakeFlagEmoji('J', 'P'), "日本", "Japan"),
+        new EmojiBadgeCatalogItem(BadgeKind.HongKong, "HK", MakeFlagEmoji('H', 'K'), "香港", "Hong Kong"),
+        new EmojiBadgeCatalogItem(BadgeKind.Taiwan, "TW", MakeFlagEmoji('T', 'W'), "台湾", "Taiwan"),
+        new EmojiBadgeCatalogItem(BadgeKind.Singapore, "SG", MakeFlagEmoji('S', 'G'), "新加坡", "Singapore"),
+        new EmojiBadgeCatalogItem(BadgeKind.Korea, "KR", MakeFlagEmoji('K', 'R'), "韩国", "Korea"),
+        new EmojiBadgeCatalogItem(BadgeKind.UnitedKingdom, "GB", MakeFlagEmoji('G', 'B'), "英国", "United Kingdom"),
+        new EmojiBadgeCatalogItem(BadgeKind.Germany, "DE", MakeFlagEmoji('D', 'E'), "德国", "Germany"),
+        new EmojiBadgeCatalogItem(BadgeKind.France, "FR", MakeFlagEmoji('F', 'R'), "法国", "France"),
+        new EmojiBadgeCatalogItem(BadgeKind.Canada, "CA", MakeFlagEmoji('C', 'A'), "加拿大", "Canada"),
+        new EmojiBadgeCatalogItem(BadgeKind.Australia, "AU", MakeFlagEmoji('A', 'U'), "澳大利亚", "Australia"),
+        new EmojiBadgeCatalogItem(BadgeKind.China, "CN", MakeFlagEmoji('C', 'N'), "中国", "China"),
+        new EmojiBadgeCatalogItem(BadgeKind.Russia, "RU", MakeFlagEmoji('R', 'U'), "俄罗斯", "Russia"),
+        new EmojiBadgeCatalogItem(BadgeKind.Netherlands, "NL", MakeFlagEmoji('N', 'L'), "荷兰", "Netherlands"),
+        new EmojiBadgeCatalogItem(BadgeKind.India, "IN", MakeFlagEmoji('I', 'N'), "印度", "India"),
+        new EmojiBadgeCatalogItem(BadgeKind.Switzerland, "CH", MakeFlagEmoji('C', 'H'), "瑞士", "Switzerland"),
+        new EmojiBadgeCatalogItem(BadgeKind.Turkey, "TR", MakeFlagEmoji('T', 'R'), "土耳其", "Turkey"),
+        new EmojiBadgeCatalogItem(BadgeKind.Brazil, "BR", MakeFlagEmoji('B', 'R'), "巴西", "Brazil"),
+        new EmojiBadgeCatalogItem(BadgeKind.Italy, "IT", MakeFlagEmoji('I', 'T'), "意大利", "Italy"),
+        new EmojiBadgeCatalogItem(BadgeKind.Spain, "ES", MakeFlagEmoji('E', 'S'), "西班牙", "Spain"),
+        new EmojiBadgeCatalogItem(BadgeKind.Sweden, "SE", MakeFlagEmoji('S', 'E'), "瑞典", "Sweden"),
+        new EmojiBadgeCatalogItem(BadgeKind.Poland, "PL", MakeFlagEmoji('P', 'L'), "波兰", "Poland"),
+        new EmojiBadgeCatalogItem(BadgeKind.Vietnam, "VN", MakeFlagEmoji('V', 'N'), "越南", "Vietnam"),
+        new EmojiBadgeCatalogItem(BadgeKind.Thailand, "TH", MakeFlagEmoji('T', 'H'), "泰国", "Thailand"),
+        new EmojiBadgeCatalogItem(BadgeKind.Malaysia, "MY", MakeFlagEmoji('M', 'Y'), "马来西亚", "Malaysia"),
+        new EmojiBadgeCatalogItem(BadgeKind.Philippines, "PH", MakeFlagEmoji('P', 'H'), "菲律宾", "Philippines"),
+        new EmojiBadgeCatalogItem(BadgeKind.Indonesia, "ID", MakeFlagEmoji('I', 'D'), "印度尼西亚", "Indonesia"),
+        new EmojiBadgeCatalogItem(BadgeKind.Argentina, "AR", MakeFlagEmoji('A', 'R'), "阿根廷", "Argentina"),
+        new EmojiBadgeCatalogItem(BadgeKind.Ukraine, "UA", MakeFlagEmoji('U', 'A'), "乌克兰", "Ukraine"),
+        new EmojiBadgeCatalogItem(BadgeKind.Direct, "GL", "\uD83C\uDF10", "地球/直连", "Globe / Direct")
+    };
     public static bool IsFlagBadge(BadgeKind kind) {
         switch (kind) {
             case BadgeKind.Japan:
