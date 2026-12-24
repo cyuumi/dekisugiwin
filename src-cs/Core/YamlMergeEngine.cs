@@ -2001,8 +2001,8 @@ namespace dekisugiwin.Core
                 var incNodes = new List<YamlMapNode>();
                 var incNames = new List<string>();
                 var incNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var directNodeNames = new List<string>();
-                var directNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var relayEntryNodeNames = new List<string>();
+                var relayEntryNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 bool needChainRelay = false;
 
                 if (incSeq != null && incSeq.Items.Count > 0)
@@ -2016,17 +2016,24 @@ namespace dekisugiwin.Core
                         {
                             continue;
                         }
+                        string entryVal = GetMapScalarValue(m, "x-dekisugi-relay-entry").ToLowerInvariant();
+                        bool isRelayEntry = (entryVal == "true" || entryVal == "1" || entryVal == "yes" || entryVal == "on");
+
                         string nm = GetMapScalarValue(m, "name");
                         if (string.IsNullOrEmpty(nm)) continue;
 
                         YamlMapNode cleanNode = (YamlMapNode)m.Clone();
                         cleanNode.RemoveKey("x-dekisugi-disabled");
+                        cleanNode.RemoveKey("x-dekisugi-relay-entry");
                         incNodes.Add(cleanNode);
                         if (incNameSet.Add(nm)) incNames.Add(nm);
                         string dialer = GetMapScalarValue(cleanNode, "dialer-proxy");
                         if (string.IsNullOrEmpty(dialer))
                         {
-                            if (directNameSet.Add(nm)) directNodeNames.Add(nm);
+                            if (isRelayEntry && relayEntryNameSet.Add(nm))
+                            {
+                                relayEntryNodeNames.Add(nm);
+                            }
                         }
                         else if (string.Equals(dialer, "Chain-Relay", StringComparison.OrdinalIgnoreCase))
                         {
@@ -2100,7 +2107,7 @@ namespace dekisugiwin.Core
                     if (blockIndexByKey.ContainsKey("proxy-groups"))
                     {
                         string baseGroupsRaw = baseBlocks[blockIndexByKey["proxy-groups"]].RawText;
-                        rawReplacements["proxy-groups"] = InjectNodesAndRelayIntoProxyGroupsBlock(baseGroupsRaw, incNames, directNodeNames, finalNeedChainRelay, nl);
+                        rawReplacements["proxy-groups"] = InjectNodesAndRelayIntoProxyGroupsBlock(baseGroupsRaw, incNames, relayEntryNodeNames, finalNeedChainRelay, nl);
                     }
                 }
                 else if (blockIndexByKey.ContainsKey("proxy-groups") && !finalNeedChainRelay)

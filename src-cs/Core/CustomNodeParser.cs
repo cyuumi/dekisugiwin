@@ -8,6 +8,13 @@ using System.Web.Script.Serialization;
 
 namespace dekisugiwin.Core
 {
+    public enum CustomNodeRole
+    {
+        Direct = 0,
+        RelayEntry = 1,
+        RelayExit = 2
+    }
+
     public sealed class CustomNodeEntry
     {
         public string Name { get; set; }
@@ -15,7 +22,20 @@ namespace dekisugiwin.Core
         public string Server { get; set; }
         public string Port { get; set; }
         public bool Enabled { get; set; }
-        public bool UseChainRelay { get; set; }
+        public CustomNodeRole Role { get; set; }
+        public bool UseChainRelay
+        {
+            get { return Role == CustomNodeRole.RelayExit; }
+            set
+            {
+                if (value) Role = CustomNodeRole.RelayExit;
+                else if (Role == CustomNodeRole.RelayExit) Role = CustomNodeRole.Direct;
+            }
+        }
+        public bool IsRelayEntry
+        {
+            get { return Role == CustomNodeRole.RelayEntry; }
+        }
         public string DialerProxy { get; set; }
         public bool UdpEnabled { get; set; }
         public string RawYaml { get; set; }
@@ -27,7 +47,7 @@ namespace dekisugiwin.Core
             Server = "";
             Port = "";
             Enabled = true;
-            UseChainRelay = false;
+            Role = CustomNodeRole.Direct;
             DialerProxy = "";
             UdpEnabled = true;
             RawYaml = "";
@@ -42,7 +62,7 @@ namespace dekisugiwin.Core
                 Server = this.Server,
                 Port = this.Port,
                 Enabled = this.Enabled,
-                UseChainRelay = this.UseChainRelay,
+                Role = this.Role,
                 DialerProxy = this.DialerProxy,
                 UdpEnabled = this.UdpEnabled,
                 RawYaml = this.RawYaml
@@ -54,6 +74,7 @@ namespace dekisugiwin.Core
     {
         public const string ChainRelayGroupName = "Chain-Relay";
         public const string DisabledMetaKey = "x-dekisugi-disabled";
+        public const string RelayEntryMetaKey = "x-dekisugi-relay-entry";
 
         private static readonly HashSet<string> ReservedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -233,12 +254,33 @@ namespace dekisugiwin.Core
             EnsureSafeStringScalars(map);
             string disabledStr = GetScalarString(map, DisabledMetaKey);
             bool isEnabled = !ParseBoolFlag(disabledStr, false);
+            string relayEntryStr = GetScalarString(map, RelayEntryMetaKey);
+            bool markedRelayEntry = ParseBoolFlag(relayEntryStr, false);
             map.RemoveKey(DisabledMetaKey);
+            map.RemoveKey(RelayEntryMetaKey);
 
             string rawBlock = YamlMergeEngine.SerializeNodeAsBlockYaml(map, "\n").TrimEnd('\r', '\n');
-            string dialer = GetScalarString(map, "dialer-proxy");
+            string dialer = GetScalarString(map, "dialer-proxy").Trim();
             string udpStr = GetScalarString(map, "udp");
             bool udpVal = string.IsNullOrEmpty(udpStr) ? true : ParseBoolFlag(udpStr, true);
+
+            CustomNodeRole role;
+            if (string.Equals(dialer, ChainRelayGroupName, StringComparison.OrdinalIgnoreCase))
+            {
+                role = CustomNodeRole.RelayExit;
+            }
+            else if (!string.IsNullOrEmpty(dialer))
+            {
+                role = CustomNodeRole.Direct;
+            }
+            else if (markedRelayEntry)
+            {
+                role = CustomNodeRole.RelayEntry;
+            }
+            else
+            {
+                role = CustomNodeRole.Direct;
+            }
 
             return new CustomNodeEntry
             {
@@ -247,8 +289,8 @@ namespace dekisugiwin.Core
                 Server = GetScalarString(map, "server").Trim(),
                 Port = GetScalarString(map, "port").Trim(),
                 Enabled = isEnabled,
-                UseChainRelay = string.Equals(dialer.Trim(), ChainRelayGroupName, StringComparison.OrdinalIgnoreCase),
-                DialerProxy = dialer.Trim(),
+                Role = role,
+                DialerProxy = dialer,
                 UdpEnabled = udpVal,
                 RawYaml = rawBlock
             };
@@ -258,14 +300,19 @@ namespace dekisugiwin.Core
         {
             if (entry == null) return;
             bool preservedEnabled = entry.Enabled;
+            CustomNodeRole preservedRole = entry.Role;
             YamlMapNode map = YamlMergeEngine.ParseTopLevelMap(entry.RawYaml ?? "");
             EnsureSafeStringScalars(map);
             SetBool(map, "udp", entry.UdpEnabled);
 
             string existingDialer = GetScalarString(map, "dialer-proxy").Trim();
-            if (entry.UseChainRelay)
+            if (preservedRole == CustomNodeRole.RelayExit)
             {
                 SetScalar(map, "dialer-proxy", ChainRelayGroupName, false);
+            }
+            else if (preservedRole == CustomNodeRole.RelayEntry)
+            {
+                map.RemoveKey("dialer-proxy");
             }
             else if (string.Equals(existingDialer, ChainRelayGroupName, StringComparison.OrdinalIgnoreCase))
             {
@@ -278,7 +325,7 @@ namespace dekisugiwin.Core
             entry.Server = refreshed.Server;
             entry.Port = refreshed.Port;
             entry.Enabled = preservedEnabled;
-            entry.UseChainRelay = refreshed.UseChainRelay;
+            entry.Role = preservedRole;
             entry.DialerProxy = refreshed.DialerProxy;
             entry.UdpEnabled = refreshed.UdpEnabled;
             entry.RawYaml = refreshed.RawYaml;
@@ -325,13 +372,20 @@ namespace dekisugiwin.Core
                         continue;
                     }
                     EnsureSafeStringScalars(map);
+                    map.RemoveKey(DisabledMetaKey);
+                    map.RemoveKey(RelayEntryMetaKey);
                     if (!entry.Enabled)
                     {
                         SetBool(map, DisabledMetaKey, true);
                     }
-                    else
+                    if (entry.Role == CustomNodeRole.RelayExit)
                     {
-                        map.RemoveKey(DisabledMetaKey);
+                        SetScalar(map, "dialer-proxy", ChainRelayGroupName, false);
+                    }
+                    else if (entry.Role == CustomNodeRole.RelayEntry)
+                    {
+                        map.RemoveKey("dialer-proxy");
+                        SetBool(map, RelayEntryMetaKey, true);
                     }
                     seq.Items.Add(map);
                 }
@@ -596,7 +650,7 @@ namespace dekisugiwin.Core
             return candidate;
         }
 
-        private static void ApplyDefaultsToParsedNode(YamlMapNode map, bool defaultChainRelay, HashSet<string> usedNames, string fallbackName)
+        private static void ApplyDefaultsToParsedNode(YamlMapNode map, CustomNodeRole defaultRole, HashSet<string> usedNames, string fallbackName)
         {
             string rawName = GetScalarString(map, "name").Trim();
             string uniqueName = MakeUniqueName(string.IsNullOrEmpty(rawName) ? fallbackName : rawName, usedNames);
@@ -607,15 +661,37 @@ namespace dekisugiwin.Core
                 SetBool(map, "udp", true);
             }
 
-            if (defaultChainRelay && map.GetValue("dialer-proxy") == null)
+            if (map.GetValue("dialer-proxy") == null && map.GetValue(RelayEntryMetaKey) == null)
             {
-                SetScalar(map, "dialer-proxy", ChainRelayGroupName, false);
+                if (defaultRole == CustomNodeRole.RelayExit)
+                {
+                    SetScalar(map, "dialer-proxy", ChainRelayGroupName, false);
+                }
+                else if (defaultRole == CustomNodeRole.RelayEntry)
+                {
+                    SetBool(map, RelayEntryMetaKey, true);
+                }
             }
         }
 
         public static bool ParseImportText(
             string input,
             bool defaultChainRelay,
+            IEnumerable<string> existingNames,
+            out List<CustomNodeEntry> added,
+            out string error)
+        {
+            return ParseImportTextWithRole(
+                input,
+                defaultChainRelay ? CustomNodeRole.RelayExit : CustomNodeRole.Direct,
+                existingNames,
+                out added,
+                out error);
+        }
+
+        public static bool ParseImportTextWithRole(
+            string input,
+            CustomNodeRole defaultRole,
             IEnumerable<string> existingNames,
             out List<CustomNodeEntry> added,
             out string error)
@@ -701,7 +777,7 @@ namespace dekisugiwin.Core
                         string fbName = !string.IsNullOrEmpty(srv)
                             ? (type.ToUpperInvariant() + "-" + srv + (string.IsNullOrEmpty(prt) ? "" : (":" + prt)))
                             : (type.ToUpperInvariant() + "-Node");
-                        ApplyDefaultsToParsedNode(m, defaultChainRelay, usedNames, fbName);
+                        ApplyDefaultsToParsedNode(m, defaultRole, usedNames, fbName);
                         added.Add(BuildEntryFromMap(m));
                     }
                     return true;
@@ -727,7 +803,7 @@ namespace dekisugiwin.Core
                 string fallbackName;
                 if (TryParseSingleUriLine(line, out nodeMap, out fallbackName, out lineErr))
                 {
-                    ApplyDefaultsToParsedNode(nodeMap, defaultChainRelay, usedNames, fallbackName);
+                    ApplyDefaultsToParsedNode(nodeMap, defaultRole, usedNames, fallbackName);
                     added.Add(BuildEntryFromMap(nodeMap));
                 }
                 else

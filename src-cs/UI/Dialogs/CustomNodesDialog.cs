@@ -99,28 +99,31 @@ namespace dekisugiwin.UI.Dialogs
             }
         }
 
-        private sealed class MiniTogglePill : Control
+        private static string GetRoleDisplayText(CustomNodeRole role)
         {
-            private bool _checked = false;
+            switch (role)
+            {
+                case CustomNodeRole.RelayEntry: return "前置 Entry";
+                case CustomNodeRole.RelayExit: return "落地 Exit";
+                default: return "直连 Direct";
+            }
+        }
+
+        private sealed class RoleCyclePill : Control
+        {
+            private CustomNodeRole _role = CustomNodeRole.Direct;
             private bool _hover = false;
-            private string _caption = "";
             private Font _font;
 
-            public event EventHandler Toggled;
+            public event EventHandler RoleChanged;
 
-            public bool Checked
+            public CustomNodeRole Role
             {
-                get { return _checked; }
-                set { if (_checked != value) { _checked = value; this.Invalidate(); } }
+                get { return _role; }
+                set { if (_role != value) { _role = value; this.Invalidate(); } }
             }
 
-            public string Caption
-            {
-                get { return _caption; }
-                set { string n = value ?? ""; if (_caption != n) { _caption = n; this.Invalidate(); } }
-            }
-
-            public MiniTogglePill()
+            public RoleCyclePill()
             {
                 this.SetStyle(
                     ControlStyles.OptimizedDoubleBuffer |
@@ -131,7 +134,7 @@ namespace dekisugiwin.UI.Dialogs
                 this.UpdateStyles();
                 this.Cursor = Cursors.Hand;
                 this.Size = new Size(92, 20);
-                _font = DpiFont.Get("Microsoft YaHei UI", 7.25f, FontStyle.Bold);
+                _font = DpiFont.Get("Microsoft YaHei UI", 7.0f, FontStyle.Bold);
             }
 
             protected override void Dispose(bool disposing)
@@ -142,13 +145,24 @@ namespace dekisugiwin.UI.Dialogs
 
             protected override void OnMouseEnter(EventArgs e) { _hover = true; this.Invalidate(); base.OnMouseEnter(e); }
             protected override void OnMouseLeave(EventArgs e) { _hover = false; this.Invalidate(); base.OnMouseLeave(e); }
-            protected override void OnClick(EventArgs e)
+            protected override void OnMouseUp(MouseEventArgs e)
             {
-                if (!this.Enabled) return;
-                _checked = !_checked;
-                this.Invalidate();
-                if (Toggled != null) Toggled(this, EventArgs.Empty);
-                base.OnClick(e);
+                if (this.Enabled && this.ClientRectangle.Contains(e.Location))
+                {
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        _role = (CustomNodeRole)(((int)_role + 1) % 3);
+                        this.Invalidate();
+                        if (RoleChanged != null) RoleChanged(this, EventArgs.Empty);
+                    }
+                    else if (e.Button == MouseButtons.Right)
+                    {
+                        _role = (CustomNodeRole)(((int)_role + 2) % 3);
+                        this.Invalidate();
+                        if (RoleChanged != null) RoleChanged(this, EventArgs.Empty);
+                    }
+                }
+                base.OnMouseUp(e);
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -158,36 +172,197 @@ namespace dekisugiwin.UI.Dialogs
                 Color parentBg = (this.Parent != null) ? this.Parent.BackColor : ColCardBg;
                 g.Clear(parentBg);
 
-                RectangleF track = new RectangleF(0f, (this.Height - 14f) / 2f, 26f, 14f);
-                Color trackCol = !this.Enabled
-                    ? ColorTranslator.FromHtml("#DDD9CE")
-                    : (_checked
-                        ? (_hover ? Theme.ColorStopHover : Theme.ColorStop)
-                        : (_hover ? ColorTranslator.FromHtml("#C2BDB0") : Theme.ColorToggleOff));
-                using (GraphicsPath p = CreateRoundedRect(track, 7f))
-                using (SolidBrush br = new SolidBrush(trackCol))
+                Color bg;
+                Color bd;
+                Color dot;
+                Color fg;
+                if (!this.Enabled)
+                {
+                    bg = ColorTranslator.FromHtml("#ECEAE3");
+                    bd = ColorTranslator.FromHtml("#DDD9CE");
+                    dot = ColorTranslator.FromHtml("#B8BDC3");
+                    fg = ColorTranslator.FromHtml("#A6ACB3");
+                }
+                else if (_role == CustomNodeRole.RelayEntry)
+                {
+                    bg = _hover ? ColorTranslator.FromHtml("#D2E5F0") : ColorTranslator.FromHtml("#E2EEF5");
+                    bd = ColorTranslator.FromHtml("#ADC9DC");
+                    dot = ColorTranslator.FromHtml("#2B5B84");
+                    fg = ColorTranslator.FromHtml("#2B5B84");
+                }
+                else if (_role == CustomNodeRole.RelayExit)
+                {
+                    bg = _hover ? ColorTranslator.FromHtml("#EBD4D9") : ColorTranslator.FromHtml("#F4E4E7");
+                    bd = ColorTranslator.FromHtml("#D8B2BA");
+                    dot = ColorTranslator.FromHtml("#923D4D");
+                    fg = ColorTranslator.FromHtml("#923D4D");
+                }
+                else
+                {
+                    bg = _hover ? ColorTranslator.FromHtml("#E3DFD4") : ColorTranslator.FromHtml("#EFECE4");
+                    bd = ColorTranslator.FromHtml("#D5D0C3");
+                    dot = ColorTranslator.FromHtml("#8C939B");
+                    fg = ColorTranslator.FromHtml("#5C636B");
+                }
+
+                RectangleF r = new RectangleF(0.5f, 0.5f, this.Width - 2f, this.Height - 2f);
+                using (GraphicsPath p = CreateRoundedRect(r, 5f))
+                using (SolidBrush br = new SolidBrush(bg))
+                using (Pen pn = new Pen(bd, 1f))
                 {
                     g.FillPath(br, p);
+                    g.DrawPath(pn, p);
                 }
 
-                float knob = 10f;
-                float kx = _checked ? (track.Right - knob - 2f) : (track.X + 2f);
-                float ky = track.Y + 2f;
-                using (SolidBrush kb = new SolidBrush(this.Enabled ? Color.White : ColorTranslator.FromHtml("#F5F3EE")))
+                float dotSize = 5.5f;
+                string txt = GetRoleDisplayText(_role);
+                Size sz = TextRenderer.MeasureText(g, txt, _font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                int totalW = (int)Math.Ceiling(dotSize) + 4 + sz.Width;
+                int startX = Math.Max(4, (this.Width - totalW) / 2);
+                float dotY = (this.Height - dotSize) / 2f;
+                using (SolidBrush db = new SolidBrush(dot))
                 {
-                    g.FillEllipse(kb, kx, ky, knob, knob);
+                    g.FillEllipse(db, startX, dotY, dotSize, dotSize);
                 }
-
-                Color fg = !this.Enabled
-                    ? ColorTranslator.FromHtml("#A6ACB3")
-                    : (_checked ? Theme.ColorStop : ColMutedText);
+                int textX = startX + (int)Math.Ceiling(dotSize) + 4;
                 TextRenderer.DrawText(
                     g,
-                    _caption,
+                    txt,
                     _font,
-                    new Rectangle(30, 0, Math.Max(10, this.Width - 30), this.Height),
+                    new Rectangle(textX, 0, Math.Max(10, this.Width - textX - 2), this.Height),
                     fg,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            }
+        }
+
+        private sealed class ImportRoleSelector : Control
+        {
+            private CustomNodeRole _selected = CustomNodeRole.Direct;
+            private int _hoverIdx = -1;
+            private Font _font;
+
+            public CustomNodeRole SelectedRole
+            {
+                get { return _selected; }
+                set { if (_selected != value) { _selected = value; this.Invalidate(); } }
+            }
+
+            public ImportRoleSelector()
+            {
+                this.SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.ResizeRedraw,
+                    true);
+                this.UpdateStyles();
+                this.Cursor = Cursors.Hand;
+                this.Size = new Size(276, 26);
+                _font = DpiFont.Get("Microsoft YaHei UI", 7.25f, FontStyle.Bold);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && _font != null) { try { _font.Dispose(); } catch { } _font = null; }
+                base.Dispose(disposing);
+            }
+
+            private int HitIndex(Point pt)
+            {
+                if (!this.ClientRectangle.Contains(pt) || this.Width <= 0) return -1;
+                int segW = this.Width / 3;
+                int idx = pt.X / Math.Max(1, segW);
+                return Math.Max(0, Math.Min(2, idx));
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                int idx = HitIndex(e.Location);
+                if (idx != _hoverIdx) { _hoverIdx = idx; this.Invalidate(); }
+                base.OnMouseMove(e);
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                if (_hoverIdx != -1) { _hoverIdx = -1; this.Invalidate(); }
+                base.OnMouseLeave(e);
+            }
+
+            protected override void OnMouseClick(MouseEventArgs e)
+            {
+                if (this.Enabled && e.Button == MouseButtons.Left)
+                {
+                    int idx = HitIndex(e.Location);
+                    if (idx >= 0)
+                    {
+                        _selected = (CustomNodeRole)idx;
+                        this.Invalidate();
+                    }
+                }
+                base.OnMouseClick(e);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Color parentBg = (this.Parent != null) ? this.Parent.BackColor : Theme.ColorPanelBg;
+                g.Clear(parentBg);
+
+                RectangleF outer = new RectangleF(0.5f, 0.5f, this.Width - 2f, this.Height - 2f);
+                using (GraphicsPath op = CreateRoundedRect(outer, 6f))
+                using (SolidBrush bg = new SolidBrush(ColorTranslator.FromHtml("#EFECE4")))
+                using (Pen bd = new Pen(ColorTranslator.FromHtml("#D5D0C3"), 1f))
+                {
+                    g.FillPath(bg, op);
+                    g.DrawPath(bd, op);
+                }
+
+                CustomNodeRole[] roles = new CustomNodeRole[] { CustomNodeRole.Direct, CustomNodeRole.RelayEntry, CustomNodeRole.RelayExit };
+                Color[] activeColors = new Color[]
+                {
+                    ColorTranslator.FromHtml("#5C636B"),
+                    ColorTranslator.FromHtml("#2B5B84"),
+                    ColorTranslator.FromHtml("#923D4D")
+                };
+
+                float segW = (this.Width - 4f) / 3f;
+                for (int i = 0; i < 3; i++)
+                {
+                    float sx = 2f + i * segW;
+                    RectangleF sr = new RectangleF(sx + 0.5f, 2.5f, segW - 1f, this.Height - 6f);
+                    bool isSel = (_selected == roles[i]);
+                    bool isHov = (_hoverIdx == i && this.Enabled);
+
+                    if (isSel)
+                    {
+                        Color fill = this.Enabled ? activeColors[i] : ColorTranslator.FromHtml("#B8BDC3");
+                        using (GraphicsPath sp = CreateRoundedRect(sr, 4.5f))
+                        using (SolidBrush sb = new SolidBrush(fill))
+                        {
+                            g.FillPath(sb, sp);
+                        }
+                    }
+                    else if (isHov)
+                    {
+                        using (GraphicsPath sp = CreateRoundedRect(sr, 4.5f))
+                        using (SolidBrush sb = new SolidBrush(ColorTranslator.FromHtml("#E3DFD4")))
+                        {
+                            g.FillPath(sb, sp);
+                        }
+                    }
+
+                    Color fg = isSel
+                        ? Color.White
+                        : (this.Enabled ? ColorTranslator.FromHtml("#52585E") : ColorTranslator.FromHtml("#A6ACB3"));
+                    TextRenderer.DrawText(
+                        g,
+                        GetRoleDisplayText(roles[i]),
+                        _font,
+                        new Rectangle((int)sr.X, (int)sr.Y, (int)sr.Width, (int)sr.Height + 1),
+                        fg,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                }
             }
         }
 
@@ -284,10 +459,11 @@ namespace dekisugiwin.UI.Dialogs
             private readonly CrispyButton _btnEdit;
             private readonly CrispyButton _btnDel;
             private readonly CardEnableToggle _tglEnabled;
-            private readonly MiniTogglePill _tglRelay;
+            private readonly RoleCyclePill _btnRole;
             private readonly UdpPillButton _btnUdp;
 
             public Control EnableToggleControl { get { return _tglEnabled; } }
+            public Control RolePillControl { get { return _btnRole; } }
             public event EventHandler EditRequested;
             public event EventHandler DeleteRequested;
             public event EventHandler StateChanged;
@@ -316,18 +492,17 @@ namespace dekisugiwin.UI.Dialogs
                 };
                 this.Controls.Add(_tglEnabled);
 
-                _tglRelay = new MiniTogglePill
+                _btnRole = new RoleCyclePill
                 {
-                    Checked = _entry.UseChainRelay,
-                    Caption = "链式 Relay"
+                    Role = _entry.Role
                 };
-                _tglRelay.Toggled += (s, e) =>
+                _btnRole.RoleChanged += (s, e) =>
                 {
-                    _entry.UseChainRelay = _tglRelay.Checked;
+                    _entry.Role = _btnRole.Role;
                     try { CustomNodeParser.SyncFlagsToRawYaml(_entry); } catch { }
                     if (StateChanged != null) StateChanged(this, EventArgs.Empty);
                 };
-                this.Controls.Add(_tglRelay);
+                this.Controls.Add(_btnRole);
 
                 _btnUdp = new UdpPillButton
                 {
@@ -375,24 +550,24 @@ namespace dekisugiwin.UI.Dialogs
             {
                 bool on = _entry.Enabled;
                 this.BackColor = on ? ColCardBg : ColorTranslator.FromHtml("#F4F2EC");
-                _tglRelay.Enabled = on;
+                _btnRole.Enabled = on;
                 _btnUdp.Enabled = on;
                 _tglEnabled.Invalidate();
-                _tglRelay.Invalidate();
+                _btnRole.Invalidate();
                 _btnUdp.Invalidate();
                 this.Invalidate();
             }
 
             private void LayoutCardControls()
             {
-                if (_tglEnabled == null || _tglRelay == null || _btnUdp == null || _btnEdit == null || _btnDel == null) return;
+                if (_tglEnabled == null || _btnRole == null || _btnUdp == null || _btnEdit == null || _btnDel == null) return;
                 _tglEnabled.Bounds = new Rectangle(Math.Max(40, this.Width - 36), 8, 28, 16);
 
                 int row3PadX = 8;
                 int udpW = 58;
-                int row3Gap = 3;
+                int row3Gap = 4;
                 _btnUdp.Bounds = new Rectangle(Math.Max(row3PadX, this.Width - row3PadX - udpW), 50, udpW, 20);
-                _tglRelay.Bounds = new Rectangle(row3PadX, 50, Math.Max(64, this.Width - row3PadX * 2 - udpW - row3Gap), 20);
+                _btnRole.Bounds = new Rectangle(row3PadX, 50, Math.Max(70, this.Width - row3PadX * 2 - udpW - row3Gap), 20);
 
                 int padX = 10;
                 int gap = 6;
@@ -650,16 +825,25 @@ namespace dekisugiwin.UI.Dialogs
                 };
                 cardImport.Controls.Add(txtImport);
 
-                CheckBox chkDefaultRelay = new CheckBox
+                Label lblImportRole = new Label
                 {
                     Location = new Point(14, 155),
-                    Size = new Size(360, 24),
+                    Size = new Size(106, 24),
                     Font = fontSecTitle,
                     ForeColor = Theme.ColorText,
-                    Checked = true,
-                    Text = "默认开启链式前置 / Enable Chain Relay"
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    UseMnemonic = false,
+                    Text = "导入角色 / Role:"
                 };
-                cardImport.Controls.Add(chkDefaultRelay);
+                cardImport.Controls.Add(lblImportRole);
+
+                ImportRoleSelector selImportRole = new ImportRoleSelector
+                {
+                    Location = new Point(122, 154),
+                    Size = new Size(276, 26),
+                    SelectedRole = CustomNodeRole.Direct
+                };
+                cardImport.Controls.Add(selImportRole);
 
                 CrispyButton btnParseAdd = new CrispyButton
                 {
@@ -697,13 +881,13 @@ namespace dekisugiwin.UI.Dialogs
 
                 Label lblListSummary = new Label
                 {
-                    Location = new Point(728 - 220, 5),
-                    Size = new Size(218, 18),
+                    Location = new Point(728 - 342, 5),
+                    Size = new Size(340, 18),
                     Anchor = AnchorStyles.Top | AnchorStyles.Right,
                     TextAlign = ContentAlignment.MiddleRight,
                     Font = fontSecTitle,
                     ForeColor = Theme.ColorStop,
-                    Text = "Total 0 · Relay 0"
+                    Text = "Total 0 · Entry 0 · Exit 0"
                 };
                 pnlListHeader.Controls.Add(lblListSummary);
 
@@ -728,20 +912,22 @@ namespace dekisugiwin.UI.Dialogs
                 {
                     int total = entries.Count;
                     int enabledCount = 0;
-                    int activeRelay = 0;
+                    int activeEntry = 0;
+                    int activeExit = 0;
                     for (int i = 0; i < total; i++)
                     {
                         if (!entries[i].Enabled) continue;
                         enabledCount++;
-                        if (entries[i].UseChainRelay) activeRelay++;
+                        if (entries[i].Role == CustomNodeRole.RelayEntry) activeEntry++;
+                        else if (entries[i].Role == CustomNodeRole.RelayExit) activeExit++;
                     }
                     if (enabledCount == total)
                     {
-                        lblListSummary.Text = "Total " + total + " · Relay " + activeRelay;
+                        lblListSummary.Text = "Total " + total + " · Entry " + activeEntry + " · Exit " + activeExit;
                     }
                     else
                     {
-                        lblListSummary.Text = "Active " + enabledCount + "/" + total + " · Relay " + activeRelay;
+                        lblListSummary.Text = "Active " + enabledCount + "/" + total + " · Entry " + activeEntry + " · Exit " + activeExit;
                     }
                 };
 
@@ -815,13 +1001,16 @@ namespace dekisugiwin.UI.Dialogs
                         string tipEp = string.IsNullOrEmpty(item.Server)
                             ? (item.Type ?? "").ToUpperInvariant()
                             : ((item.Type ?? "").ToUpperInvariant() + " · " + item.Server + (string.IsNullOrEmpty(item.Port) ? "" : (":" + item.Port)));
-                        string tipText = tipCleanName + "\n" + tipEp;
+                        string tipText = tipCleanName + "\n" + tipEp + "\n角色 / Role: " + GetRoleDisplayText(item.Role);
                         if (!string.IsNullOrEmpty(item.DialerProxy))
                         {
                             tipText += "\n前置 / Dialer: " + item.DialerProxy;
                         }
                         cardTip.SetToolTip(card, tipText);
                         cardTip.SetToolTip(card.EnableToggleControl, "启用/停用该节点 / Enable or disable node");
+                        cardTip.SetToolTip(
+                            card.RolePillControl,
+                            "点击切换节点角色 / Click to switch role:\n• 直连 Direct：正常出站，不进 Chain-Relay\n• 前置 Entry：加入 Chain-Relay 作为前置候选\n• 落地 Exit：注入 dialer-proxy: Chain-Relay 走链式出口");
                         card.StateChanged += (s, e) => updateSummaries();
                         card.DeleteRequested += (s, e) =>
                         {
@@ -870,6 +1059,12 @@ namespace dekisugiwin.UI.Dialogs
                             if (okEdit && updatedEntry != null)
                             {
                                 updatedEntry.Enabled = target.Enabled;
+                                if (target.Role == CustomNodeRole.RelayEntry &&
+                                    updatedEntry.Role == CustomNodeRole.Direct &&
+                                    string.IsNullOrEmpty(updatedEntry.DialerProxy))
+                                {
+                                    updatedEntry.Role = CustomNodeRole.RelayEntry;
+                                }
                                 entries[capturedIdx] = updatedEntry;
                                 rebuildCards();
                             }
@@ -891,7 +1086,7 @@ namespace dekisugiwin.UI.Dialogs
 
                     List<CustomNodeEntry> parsedList;
                     string parseErr;
-                    if (!CustomNodeParser.ParseImportText(txtImport.CodeText, chkDefaultRelay.Checked, existingNames, out parsedList, out parseErr))
+                    if (!CustomNodeParser.ParseImportTextWithRole(txtImport.CodeText, selImportRole.SelectedRole, existingNames, out parsedList, out parseErr))
                     {
                         CenterMsgBox.Show(dlg, parseErr, "解析失败 / Parse Failed", MsgBoxButtonsType.OK, MsgBoxIconType.Warning);
                         txtImport.FocusEditor();
@@ -906,7 +1101,7 @@ namespace dekisugiwin.UI.Dialogs
                 {
                     isSaving = busy;
                     txtImport.ReadOnly = busy;
-                    chkDefaultRelay.Enabled = !busy;
+                    selImportRole.Enabled = !busy;
                     btnParseAdd.Enabled = !busy;
                     pnlCards.Enabled = !busy;
                     btnCancel.Enabled = !busy;
