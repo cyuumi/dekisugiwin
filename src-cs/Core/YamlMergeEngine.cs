@@ -1762,7 +1762,7 @@ namespace dekisugiwin.Core
                         }
                         int indent = CountLeadingSpaces(raw);
                         string trimmed = raw.Substring(indent).Trim();
-                        if (indent <= pxIndent) break;
+                        if (indent < pxIndent || (indent == pxIndent && !trimmed.StartsWith("- ", StringComparison.Ordinal))) break;
                         if (trimmed.StartsWith("- ", StringComparison.Ordinal))
                         {
                             itemIndent = indent;
@@ -1849,7 +1849,7 @@ namespace dekisugiwin.Core
                         }
                         int indent = CountLeadingSpaces(raw);
                         string trimmed = raw.Substring(indent).Trim();
-                        if (indent <= crPxIndent) break;
+                        if (indent < crPxIndent || (indent == crPxIndent && !trimmed.StartsWith("- ", StringComparison.Ordinal))) break;
                         if (trimmed.StartsWith("- ", StringComparison.Ordinal))
                         {
                             relayItemIndent = indent;

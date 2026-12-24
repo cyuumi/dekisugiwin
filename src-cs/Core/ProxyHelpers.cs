@@ -736,6 +736,24 @@ public class ProxyProviderUpdateHelper {
                 if (System.IO.Path.IsPathRooted(cleanSub)) return null;
                 string candidate = System.IO.Path.GetFullPath(System.IO.Path.Combine(fullCfgDir, cleanSub));
                 if (!candidate.StartsWith(cfgPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+                string fullCfgFile = System.IO.Path.GetFullPath(configFilePath);
+                if (string.Equals(candidate, fullCfgFile, StringComparison.OrdinalIgnoreCase)) return null;
+                string relPath = candidate.Substring(cfgPrefix.Length);
+                if (relPath.IndexOf(System.IO.Path.DirectorySeparatorChar) < 0 &&
+                    relPath.IndexOf(System.IO.Path.AltDirectorySeparatorChar) < 0) {
+                    if (string.Equals(relPath, "config.yaml", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(relPath, "original.yaml", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(relPath, "runtime.yaml", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(relPath, "default.yaml", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(relPath, "settings.xml", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(relPath, "uwp_added.txt", StringComparison.OrdinalIgnoreCase)) {
+                        return null;
+                    }
+                }
+                if (string.Equals(relPath, "overrides", StringComparison.OrdinalIgnoreCase) ||
+                    relPath.StartsWith("overrides" + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) {
+                    return null;
+                }
                 return candidate;
             }
 
