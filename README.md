@@ -11,6 +11,7 @@
 [![UI: Native WinForms + GDI+](https://img.shields.io/badge/UI-Native%20WinForms%20%2B%20GDI%2B-purple.svg)](#english)
 [![Core: Mihomo](https://img.shields.io/badge/Core-Mihomo%20(GPLv3)-green.svg)](https://github.com/MetaCubeX/mihomo)
 [![Release](https://img.shields.io/github/v/release/cyuumi/dekisugiwin?color=brightgreen)](https://github.com/cyuumi/dekisugiwin/releases/latest)
+[![CI](https://github.com/cyuumi/dekisugiwin/actions/workflows/ci.yml/badge.svg)](https://github.com/cyuumi/dekisugiwin/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20%7C%20Win7%20(Experimental)-blue)](https://www.microsoft.com/windows)
 
 [English](#english) | [简体中文](#简体中文)
@@ -31,7 +32,7 @@
 - **Ready-to-Use Mainland China Routing**: Ships with anti-leak DNS policies, protocol sniffing, multi-subscription aggregation, and binary `.mrs` rulesets under [`config/`](config/) **specifically tuned for Mainland China network environments** (not tuned for local network environments outside Mainland China).
 - **Non-Destructive Modular Overrides & Custom Nodes**: Keeps base configs clean by isolating port/controller tweaks, `DNS` / `Sniffer` / `Hosts` / `Rules` overrides, and custom single/chain-relay nodes inside `config/overrides/*.yaml`, assembled dynamically into `config/runtime.yaml` with a built-in syntax-highlighted YAML/URI editor and `clash-amd64 -t` pre-validation.
 
-> *Repository Scope: This repository hosts dekisugiwin's full C# GUI source ([`src-cs/`](src-cs/)), build script ([`build_pure_cs.ps1`](build_pure_cs.ps1)), routing templates & `.mrs` rulesets ([`config/`](config/)), and reproducible GitHub Actions release workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)).*
+> *Repository Scope: This repository hosts dekisugiwin's full C# GUI source ([`src-cs/`](src-cs/)), build script ([`build_pure_cs.ps1`](build_pure_cs.ps1)), automated regression & security tests ([`tests/`](tests/)), routing templates & `.mrs` rulesets ([`config/`](config/)), and GitHub Actions workflows for CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and reproducible releases ([`.github/workflows/release.yml`](.github/workflows/release.yml)).*
 
 ---
 
@@ -104,7 +105,7 @@
 - **面向中国大陆场景的精调分流体系**：仓库 [`config/`](config/) 目录内置长期主要面向**中国大陆网络环境**打磨的防泄露 DNS、Fake-IP、协议嗅探、`gvisor` TUN 与 `.mrs` 二进制分流配置，填入订阅即可直接使用（注：未针对其他国家/地区本地网络环境进行专项打磨）。
 - **无损模块化覆写与自定义节点管理**：端口/控制器、`DNS` / `Sniffer` / `Hosts` / `Rules` 覆写及自定义/链式代理节点独立保存在 `config/overrides/*.yaml` 中，运行时动态组装至 `config/runtime.yaml`，配备内置语法高亮 YAML/URI 编辑器与 `clash-amd64 -t` 预检，不污染基础配置。
 
-> *仓库说明：本仓库完整托管 dekisugiwin 的 C# 控制面板源码（[`src-cs/`](src-cs/)）、纯 `csc.exe` 构建脚本（[`build_pure_cs.ps1`](build_pure_cs.ps1)）、预设分流配置与规则（[`config/`](config/)），以及云端透明编译组装工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）。*
+> *仓库说明：本仓库完整托管 dekisugiwin 的 C# 控制面板源码（[`src-cs/`](src-cs/)）、纯 `csc.exe` 构建脚本（[`build_pure_cs.ps1`](build_pure_cs.ps1)）、自动化回归与安全测试套件（[`tests/`](tests/)）、预设分流配置与规则（[`config/`](config/)），以及持续集成（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）与云端透明编译组装工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)）。*
 
 ---
 

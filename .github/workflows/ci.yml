@@ -1,0 +1,164 @@
+name: CI Build & Automated Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify encoding, BOM, and leak-free repo
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+
+          # 1. Verify config/default.yaml is UTF-8 NoBOM, pure LF, and leak-free
+          $defPath = (Resolve-Path ".\config\default.yaml").Path
+          $bytes = [System.IO.File]::ReadAllBytes($defPath)
+          if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+              throw "config/default.yaml must NOT contain a UTF-8 BOM."
+          }
+          $utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
+          $txt = $utf8Strict.GetString($bytes)
+          if ($txt.Contains("`r")) { throw "config/default.yaml must use pure LF line endings." }
+          $ppMatch = [regex]::Match($txt, '(?ms)^proxy-providers:\n(?:[ \t]+[^\n]*\n?)*')
+          if (-not $ppMatch.Success) { throw "Missing proxy-providers section in config/default.yaml" }
+          foreach ($line in ($ppMatch.Value -split "`n")) {
+              if ($line -match '^[ \t]+url:' -and $line -notmatch '^[ \t]+url:[ \t]*(?:""|'''')[ \t]*(?:#.*)?$') {
+                  throw "Non-empty proxy-providers url detected in config/default.yaml"
+              }
+          }
+          foreach ($rx in @(
+              'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}',
+              'https?://[^\s"''<>]+[?&](token|key|sub|password)=[^\s"''<>&]+',
+              '(?m)^\s*secret\s*:\s*["'']?[^\s"''#]+',
+              '(?m)^\s*-?\s*(server|password|uuid)\s*:\s*["'']?[^\s"''#]+'
+          )) {
+              if ($txt -match $rx) { throw "Secret/credential pattern detected in config/default.yaml ($rx)" }
+          }
+
+          # 2. Verify C# sources and PowerShell build/test scripts use UTF-8 with BOM
+          $bomTargets = @()
+          $bomTargets += Get-ChildItem -Path ".\src-cs" -Recurse -Filter "*.cs" -File
+          $bomTargets += Get-Item -Path ".\build_pure_cs.ps1"
+          $bomTargets += Get-ChildItem -Path ".\tests" -Filter "*.ps1" -File
+          foreach ($f in $bomTargets) {
+              $fb = [System.IO.File]::ReadAllBytes($f.FullName)
+              if (-not ($fb.Length -ge 3 -and $fb[0] -eq 0xEF -and $fb[1] -eq 0xBB -and $fb[2] -eq 0xBF)) {
+                  throw "Missing UTF-8 BOM: $($f.FullName)"
+              }
+          }
+
+          # 3. Verify tests/ contains no hardcoded user paths or personal secrets
+          $testFiles = Get-ChildItem -Path ".\tests" -Filter "*.ps1" -File
+          foreach ($tf in $testFiles) {
+              $tc = [System.IO.File]::ReadAllText($tf.FullName, [System.Text.Encoding]::UTF8)
+              foreach ($trx in @(
+                  '[A-Za-z]:\\Users\\',
+                  '[A-Za-z]:\\Dekisugiwin\b',
+                  'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}'
+              )) {
+                  if ($tc -match $trx) {
+                      throw "Hardcoded local path or credential pattern detected in $($tf.Name) ($trx)"
+                  }
+              }
+          }
+          Write-Host "Encoding, BOM, and leak checks passed cleanly." -ForegroundColor Green
+
+      - name: Build dekisugiwin.exe cleanly from src-cs
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+          & ".\build_pure_cs.ps1" -OutExe ".\build\dekisugiwin.exe"
+          if (-not (Test-Path ".\build\dekisugiwin.exe")) {
+              throw "Build did not produce .\build\dekisugiwin.exe."
+          }
+
+      - name: Fetch SHA-256 verified stable Mihomo core for clash -t tests
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+          $repo = "MetaCubeX/mihomo"
+          $req = [System.Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
+          $req.AllowAutoRedirect = $false
+          $req.Timeout = 20000
+          $req.UserAgent = "dekisugiwin-ci"
+          $loc = ""
+          try {
+              $resp = $req.GetResponse()
+              $loc = $resp.Headers["Location"]
+              $resp.Close()
+          } catch [System.Net.WebException] {
+              $r2 = $_.Exception.Response
+              if ($r2) { $loc = $r2.Headers["Location"]; $r2.Close() }
+              if (-not $loc) { throw }
+          }
+          if ($loc -notmatch '/releases/tag/(v\d+\.\d+\.\d+)$') {
+              throw "Unable to resolve stable Mihomo tag from '$loc'"
+          }
+          $tag = $matches[1]
+          Write-Host "Resolved stable Mihomo tag: $tag" -ForegroundColor Cyan
+
+          $wc = New-Object System.Net.WebClient
+          $wc.Encoding = [System.Text.Encoding]::UTF8
+          $wc.Headers.Add("User-Agent", "dekisugiwin-ci")
+          $assetsHtml = $wc.DownloadString("https://github.com/$repo/releases/expanded_assets/$tag")
+
+          $assetName = "mihomo-windows-amd64-v3-$tag.zip"
+          if ($assetsHtml -notmatch [regex]::Escape("/$repo/releases/download/$tag/$assetName")) {
+              $assetName = "mihomo-windows-amd64-v1-$tag.zip"
+          }
+          $rxSha = 'sha256:([0-9a-f]{64})"\s+aria-label="Copy to clipboard digest for ' + [regex]::Escape($assetName)
+          if ($assetsHtml -notmatch $rxSha) {
+              throw "Official SHA-256 digest not found for $assetName in $tag"
+          }
+          $expectedSha = $matches[1].ToLower()
+
+          $outDir = Join-Path $env:RUNNER_TEMP "ci_mihomo"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $zipPath = Join-Path $outDir $assetName
+          $dlUrl = "https://github.com/$repo/releases/download/$tag/$assetName"
+          Write-Host "Downloading $assetName..." -ForegroundColor Cyan
+          $wc.DownloadFile($dlUrl, $zipPath)
+          $actualSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
+          if ($actualSha -ne $expectedSha) {
+              throw "SHA-256 mismatch for $assetName! Expected=$expectedSha Actual=$actualSha"
+          }
+
+          $extractDir = Join-Path $outDir "unzipped"
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)
+          $coreExe = Get-ChildItem -Path $extractDir -Recurse -Filter "*.exe" -File | Select-Object -First 1
+          if (-not $coreExe) { throw "No .exe found inside $assetName" }
+          $targetExe = Join-Path $outDir "clash-amd64.exe"
+          Copy-Item -LiteralPath $coreExe.FullName -Destination $targetExe -Force
+          Write-Host "Verified Mihomo core ready: $targetExe (SHA-256: $actualSha)" -ForegroundColor Green
+
+      - name: Run full automated test suite (151 assertions)
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+          $clashExe = Join-Path $env:RUNNER_TEMP "ci_mihomo\clash-amd64.exe"
+          & ".\tests\Run-AllTests.ps1" -ExePath ".\build\dekisugiwin.exe" -ClashPath $clashExe -RequireClash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

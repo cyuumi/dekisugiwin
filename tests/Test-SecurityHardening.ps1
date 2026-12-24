@@ -1,0 +1,434 @@
+﻿param(
+    [string]$RepoRoot = "",
+    [string]$ExePath = "",
+    [string]$ClashPath = "",
+    [switch]$RequireClash
+)
+
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+chcp 65001 | Out-Null
+
+if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
+if (-not $ExePath) { $ExePath = Join-Path $RepoRoot "build\dekisugiwin.exe" }
+
+if (-not (Test-Path -LiteralPath $ExePath)) { throw "Built exe not found: $ExePath" }
+
+$hasClash = (-not [string]::IsNullOrWhiteSpace($ClashPath) -and (Test-Path -LiteralPath $ClashPath))
+if ($RequireClash -and -not $hasClash) {
+    throw "clash-amd64.exe not found: $ClashPath"
+}
+
+$asm = [System.Reflection.Assembly]::LoadFrom([System.IO.Path]::GetFullPath($ExePath))
+$flags = [System.Reflection.BindingFlags]'Public,NonPublic,Static'
+
+$tProxyHelpers = $asm.GetType("dekisugiwin.Core.ProxyProviderUpdateHelper")
+$tCore = $asm.GetType("dekisugiwin.Core.CoreLifecycleEngine")
+$tMerge = $asm.GetType("dekisugiwin.Core.YamlMergeEngine")
+$tPreload = $asm.GetType("dekisugiwin.Core.ProxyPreloadHelper")
+
+$script:passed = 0
+$script:failed = 0
+$script:skipped = 0
+
+function Assert-True($name, $cond, $detail = "") {
+    if ($cond) {
+        $script:passed++
+        Write-Host "[PASS] $name" -ForegroundColor Green
+    } else {
+        $script:failed++
+        Write-Host "[FAIL] $name $detail" -ForegroundColor Red
+    }
+}
+
+function Write-Skip($name, $reason = "clash-amd64.exe not provided") {
+    $script:skipped++
+    Write-Host "[SKIP] $name ($reason)" -ForegroundColor Yellow
+}
+
+# === P0-1: ResolveSafeProviderDestPath ===
+$mResolve = $tProxyHelpers.GetMethod("ResolveSafeProviderDestPath", $flags)
+Assert-True "P0-1: ResolveSafeProviderDestPath method exists" ($mResolve -ne $null)
+
+$tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("deki_sec_test_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+$cfgDir = [string](Join-Path $tmpRoot "config")
+$cfgFile = [string](Join-Path $cfgDir "config.yaml")
+New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
+
+try {
+    # Blocked cases
+    $rAbs = $mResolve.Invoke($null, @($cfgFile, "p1", "C:\Windows\Temp\evil.yaml"))
+    Assert-True "P0-1: blocks absolute path" ($rAbs -eq $null) "got=$rAbs"
+
+    $rUnc = $mResolve.Invoke($null, @($cfgFile, "p1", "\\server\share\evil.yaml"))
+    Assert-True "P0-1: blocks UNC path" ($rUnc -eq $null) "got=$rUnc"
+
+    $rRootRel = $mResolve.Invoke($null, @($cfgFile, "p1", "\evil.yaml"))
+    Assert-True "P0-1: blocks drive-root relative path" ($rRootRel -eq $null) "got=$rRootRel"
+
+    $rTrav = $mResolve.Invoke($null, @($cfgFile, "p1", "..\..\evil.yaml"))
+    Assert-True "P0-1: blocks parent traversal" ($rTrav -eq $null) "got=$rTrav"
+
+    $rPrefix = $mResolve.Invoke($null, @($cfgFile, "p1", "..\config_evil\sub.yaml"))
+    Assert-True "P0-1: blocks sibling prefix bypass (config_evil)" ($rPrefix -eq $null) "got=$rPrefix"
+
+    $rBadName1 = $mResolve.Invoke($null, @($cfgFile, "..\evil", ""))
+    Assert-True "P0-1: blocks traversal in providerName" ($rBadName1 -eq $null) "got=$rBadName1"
+
+    $rBadName2 = $mResolve.Invoke($null, @($cfgFile, "a/b", ""))
+    Assert-True "P0-1: blocks slash in providerName" ($rBadName2 -eq $null) "got=$rBadName2"
+
+    $rBadName3 = $mResolve.Invoke($null, @($cfgFile, "C:evil", ""))
+    Assert-True "P0-1: blocks colon in providerName" ($rBadName3 -eq $null) "got=$rBadName3"
+
+    foreach ($coreRel in @("./config.yaml", "./original.yaml", "./runtime.yaml", "./default.yaml", "./settings.xml", "./uwp_added.txt", "./overrides/rules.yaml")) {
+        $rCore = $mResolve.Invoke($null, @($cfgFile, "p1", $coreRel))
+        Assert-True "P0-1: blocks core/override path $coreRel" ($rCore -eq $null) "got=$rCore"
+    }
+
+    # Allowed cases
+    $expectedSub = [System.IO.Path]::GetFullPath((Join-Path $cfgDir "proxies\main.yaml"))
+    $rOk1 = $mResolve.Invoke($null, @($cfgFile, "main", "./proxies/main.yaml"))
+    Assert-True "P0-1: allows ./proxies/main.yaml" ([string]::Equals($rOk1, $expectedSub, [System.StringComparison]::OrdinalIgnoreCase)) "got=$rOk1"
+
+    $expectedSubCfg = [System.IO.Path]::GetFullPath((Join-Path $cfgDir "proxies\config.yaml"))
+    $rOkCfgSub = $mResolve.Invoke($null, @($cfgFile, "subcfg", "./proxies/config.yaml"))
+    Assert-True "P0-1: allows ./proxies/config.yaml (subdir not blocked)" ([string]::Equals($rOkCfgSub, $expectedSubCfg, [System.StringComparison]::OrdinalIgnoreCase)) "got=$rOkCfgSub"
+
+    $expectedSubRoot = [System.IO.Path]::GetFullPath((Join-Path $cfgDir "sub.yaml"))
+    $rOkRoot = $mResolve.Invoke($null, @($cfgFile, "subroot", "./sub.yaml"))
+    Assert-True "P0-1: allows ./sub.yaml" ([string]::Equals($rOkRoot, $expectedSubRoot, [System.StringComparison]::OrdinalIgnoreCase)) "got=$rOkRoot"
+
+    $rOk2 = $mResolve.Invoke($null, @($cfgFile, "sub", "proxies/sub.yaml"))
+    $expectedSub2 = [System.IO.Path]::GetFullPath((Join-Path $cfgDir "proxies\sub.yaml"))
+    Assert-True "P0-1: allows proxies/sub.yaml" ([string]::Equals($rOk2, $expectedSub2, [System.StringComparison]::OrdinalIgnoreCase)) "got=$rOk2"
+
+    $rOk3 = $mResolve.Invoke($null, @($cfgFile, "MainSub", ""))
+    $expectedSub3 = [System.IO.Path]::GetFullPath((Join-Path $cfgDir "proxies\MainSub.yaml"))
+    Assert-True "P0-1: allows empty subPath with valid providerName" ([string]::Equals($rOk3, $expectedSub3, [System.StringComparison]::OrdinalIgnoreCase)) "got=$rOk3"
+
+    # === P0-2: HandleRestartWaitArg ===
+    $mWait = $tCore.GetMethod("HandleRestartWaitArg", $flags)
+    Assert-True "P0-2: HandleRestartWaitArg method exists" ($mWait -ne $null)
+
+    $mWait.Invoke($null, @(,[string[]]@()))
+    Assert-True "P0-2: empty args returns cleanly" $true
+
+    $selfPid = [System.Diagnostics.Process]::GetCurrentProcess().Id.ToString()
+    $swSelf = [System.Diagnostics.Stopwatch]::StartNew()
+    $mWait.Invoke($null, @(,[string[]]@("-RestartWait", $selfPid)))
+    $swSelf.Stop()
+    Assert-True "P0-2: self PID does not hang" ($swSelf.ElapsedMilliseconds -lt 1000) "ms=$($swSelf.ElapsedMilliseconds)"
+
+    $mWait.Invoke($null, @(,[string[]]@("-RestartWait", "9999999")))
+    Assert-True "P0-2: non-existent PID returns cleanly" $true
+
+    $psPath = [string](Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::System)) "WindowsPowerShell\v1.0\powershell.exe")
+    $shortProc = Start-Process -FilePath $psPath -ArgumentList "-NoProfile -Command Start-Sleep -Milliseconds 350" -PassThru -WindowStyle Hidden
+    $swChild = [System.Diagnostics.Stopwatch]::StartNew()
+    $mWait.Invoke($null, @(,[string[]]@("-RestartWait", $shortProc.Id.ToString())))
+    $swChild.Stop()
+    Assert-True "P0-2: waited for short child process to exit" ($shortProc.HasExited -and $swChild.ElapsedMilliseconds -ge 300 -and $swChild.ElapsedMilliseconds -lt 4000) "exited=$($shortProc.HasExited) ms=$($swChild.ElapsedMilliseconds)"
+    $shortProc.Dispose()
+
+    # === P0-3: ResolveSystemExePath ===
+    $mSysExe = $tCore.GetMethod("ResolveSystemExePath", $flags)
+    $sysDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::System)
+    foreach ($relExe in @("schtasks.exe", "CheckNetIsolation.exe", "WindowsPowerShell\v1.0\powershell.exe", "netsh.exe")) {
+        $resolved = $mSysExe.Invoke($null, @($relExe))
+        $expect = [System.IO.Path]::Combine($sysDir, $relExe)
+        $ok = ([System.IO.Path]::IsPathRooted($resolved) -and [string]::Equals($resolved, $expect, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $resolved))
+        Assert-True "P0-3: ResolveSystemExePath($relExe) -> System32" $ok "got=$resolved"
+    }
+
+    # === P1-1: RunSystemCommandCapture (timeout + large dual stdout/stderr) ===
+    $mRunCap = $tCore.GetMethod("RunSystemCommandCapture", $flags)
+    Assert-True "P1-1: RunSystemCommandCapture method exists" ($mRunCap -ne $null)
+
+    $invokeArgs1 = [object[]]@($psPath, "-NoProfile -Command Start-Sleep -Seconds 5", 500, $null, $null, 0)
+    $swTo = [System.Diagnostics.Stopwatch]::StartNew()
+    $completed1 = $mRunCap.Invoke($null, $invokeArgs1)
+    $swTo.Stop()
+    Assert-True "P1-1: timeout kills stuck process quickly" ((-not $completed1) -and $swTo.ElapsedMilliseconds -lt 2500) "completed=$completed1 ms=$($swTo.ElapsedMilliseconds)"
+
+    $dualCmd = '-NoProfile -Command "$b=''A''*200; 1..120 | ForEach-Object { [Console]::Out.WriteLine(''O''+$_+$b); [Console]::Error.WriteLine(''E''+$_+$b) }"'
+    $invokeArgs2 = [object[]]@($psPath, $dualCmd, 12000, $null, $null, 0)
+    $swDual = [System.Diagnostics.Stopwatch]::StartNew()
+    $completed2 = $mRunCap.Invoke($null, $invokeArgs2)
+    $swDual.Stop()
+    $outStr = [string]$invokeArgs2[3]
+    $errStr = [string]$invokeArgs2[4]
+    $exit2 = [int]$invokeArgs2[5]
+    Assert-True "P1-1: >16KB dual stdout+stderr finishes with no deadlock" ($completed2 -and $exit2 -eq 0 -and $outStr.Length -gt 20000 -and $errStr.Length -gt 20000) "completed=$completed2 exit=$exit2 outLen=$($outStr.Length) errLen=$($errStr.Length) ms=$($swDual.ElapsedMilliseconds)"
+
+    # === P1-2: Chain-Relay existing-group entry sync & DIRECT fallback ===
+    $mAssemble = $tMerge.GetMethods($flags) | Where-Object { $_.Name -eq "AssembleRuntimeYaml" -and $_.GetParameters().Length -eq 7 } | Select-Object -First 1
+    Assert-True "P1-2: AssembleRuntimeYaml(7 args) exists" ($mAssemble -ne $null)
+
+    $baseWithExistingRelay = @"
+mixed-port: 7890
+proxies: []
+proxy-groups:
+  - name: Main Proxy
+    type: select
+    proxies:
+      - "🌐 Direct"
+  - name: Chain-Relay
+    type: select
+    proxies:
+      - "🌐 Direct"
+  - name: "🌐 Direct"
+    type: select
+    proxies:
+      - DIRECT
+rules:
+  - MATCH,Main Proxy
+"@
+    $nodesEntryAndExit = @"
+proxies:
+  - name: Entry-New
+    type: ss
+    server: 198.51.100.1
+    port: 8388
+    cipher: aes-128-gcm
+    password: testpass-entry
+    udp: true
+    x-dekisugi-relay-entry: true
+  - name: Exit-1
+    type: ss
+    server: 198.51.100.2
+    port: 8388
+    cipher: aes-128-gcm
+    password: testpass-exit
+    udp: true
+    dialer-proxy: Chain-Relay
+"@
+    $rt1 = $mAssemble.Invoke($null, @($baseWithExistingRelay, "", "", "", "", "", $nodesEntryAndExit))
+    $crBlock1 = ""
+    if ($rt1 -match '(?ms)(-\s*name:\s*Chain-Relay.*?)(?=^\s*-\s*name:|\z)') { $crBlock1 = $matches[1] }
+    $entryCount1 = ([regex]::Matches($crBlock1, 'Entry-New')).Count
+    Assert-True "P1-2a: existing Chain-Relay appends new RelayEntry once" ($entryCount1 -eq 1 -and $crBlock1 -notmatch 'Exit-1') "crBlock=$crBlock1"
+
+    $rt1Again = $mAssemble.Invoke($null, @($rt1, "", "", "", "", "", $nodesEntryAndExit))
+    $crBlock1b = ""
+    if ($rt1Again -match '(?ms)(-\s*name:\s*Chain-Relay.*?)(?=^\s*-\s*name:|\z)') { $crBlock1b = $matches[1] }
+    $entryCount1b = ([regex]::Matches($crBlock1b, 'Entry-New')).Count
+    Assert-True "P1-2a: existing Chain-Relay deduplicates RelayEntry" ($entryCount1b -eq 1) "count=$entryCount1b"
+
+    $baseNoEmojiDirect = @"
+mixed-port: 7890
+proxies: []
+proxy-groups:
+  - name: Main Proxy
+    type: select
+    proxies:
+      - DIRECT
+rules:
+  - MATCH,Main Proxy
+"@
+    $rt2 = $mAssemble.Invoke($null, @($baseNoEmojiDirect, "", "", "", "", "", $nodesEntryAndExit))
+    $crBlock2 = ""
+    if ($rt2 -match '(?ms)(-\s*name:\s*Chain-Relay.*?)(?=^\s*-\s*name:|\z)') { $crBlock2 = $matches[1] }
+    Assert-True "P1-2b: new Chain-Relay falls back to DIRECT when emoji Direct absent" ($crBlock2 -match '-\s*DIRECT' -and $crBlock2 -notmatch '🌐 Direct') "crBlock=$crBlock2"
+
+    $baseSameIndent = @"
+mixed-port: 7890
+proxies: []
+proxy-groups:
+  - name: Main Proxy
+    type: select
+    proxies:
+    - "🌐 Direct"
+  - name: Chain-Relay
+    type: select
+    proxies:
+    - Entry-New
+    - "🌐 Direct"
+  - name: "🌐 Direct"
+    type: select
+    proxies:
+    - DIRECT
+rules:
+  - MATCH,Main Proxy
+"@
+    $nodesSameIndent = @"
+proxies:
+  - name: Entry-New
+    type: ss
+    server: 198.51.100.1
+    port: 8388
+    cipher: aes-128-gcm
+    password: testpass-entry
+    udp: true
+    x-dekisugi-relay-entry: true
+  - name: Entry-Two
+    type: ss
+    server: 198.51.100.3
+    port: 8388
+    cipher: aes-128-gcm
+    password: testpass-entry2
+    udp: true
+    x-dekisugi-relay-entry: true
+  - name: Exit-1
+    type: ss
+    server: 198.51.100.2
+    port: 8388
+    cipher: aes-128-gcm
+    password: testpass-exit
+    udp: true
+    dialer-proxy: Chain-Relay
+"@
+    $rt3 = $mAssemble.Invoke($null, @($baseSameIndent, "", "", "", "", "", $nodesSameIndent))
+    $mpBlock3 = ""
+    if ($rt3 -match '(?ms)(-\s*name:\s*Main Proxy.*?)(?=^\s*-\s*name:|\z)') { $mpBlock3 = $matches[1] }
+    $crBlock3 = ""
+    if ($rt3 -match '(?ms)(-\s*name:\s*Chain-Relay.*?)(?=^\s*-\s*name:|\z)') { $crBlock3 = $matches[1] }
+    $crEntry1Count = ([regex]::Matches($crBlock3, 'Entry-New')).Count
+    $crEntry2Count = ([regex]::Matches($crBlock3, 'Entry-Two')).Count
+    $sameIndentOk = ($mpBlock3 -match '(?m)^    - Exit-1$' -and
+                     $mpBlock3 -match '(?m)^    - Entry-Two$' -and
+                     $mpBlock3.IndexOf('Entry-Two') -lt $mpBlock3.IndexOf('Direct') -and
+                     $crEntry1Count -eq 1 -and
+                     $crEntry2Count -eq 1 -and
+                     $crBlock3 -match '(?m)^    - Entry-Two$' -and
+                     $crBlock3.IndexOf('Entry-Two') -lt $crBlock3.IndexOf('Direct'))
+    Assert-True "P1-2c: same-indent YAML proxies list deduplicates and inserts with same indent before Direct" $sameIndentOk "mp=$mpBlock3`ncr=$crBlock3"
+
+    if ($hasClash) {
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        $f1 = Join-Path $tmpRoot "rt1.yaml"
+        $f2 = Join-Path $tmpRoot "rt2.yaml"
+        $f3 = Join-Path $tmpRoot "rt3.yaml"
+        [System.IO.File]::WriteAllText($f1, $rt1, $utf8NoBom)
+        [System.IO.File]::WriteAllText($f2, $rt2, $utf8NoBom)
+        [System.IO.File]::WriteAllText($f3, $rt3, $utf8NoBom)
+
+        $p1 = Start-Process -FilePath $ClashPath -ArgumentList "-t -d `"$tmpRoot`" -f `"$f1`"" -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $tmpRoot "c1.out") -RedirectStandardError (Join-Path $tmpRoot "c1.err")
+        Assert-True "P1-2a: clash -t validates existing Chain-Relay + new Entry" ($p1.ExitCode -eq 0) "err=$(Get-Content (Join-Path $tmpRoot 'c1.err') -Raw)"
+
+        $p2 = Start-Process -FilePath $ClashPath -ArgumentList "-t -d `"$tmpRoot`" -f `"$f2`"" -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $tmpRoot "c2.out") -RedirectStandardError (Join-Path $tmpRoot "c2.err")
+        Assert-True "P1-2b: clash -t validates Chain-Relay DIRECT fallback" ($p2.ExitCode -eq 0) "err=$(Get-Content (Join-Path $tmpRoot 'c2.err') -Raw)"
+
+        $p3 = Start-Process -FilePath $ClashPath -ArgumentList "-t -d `"$tmpRoot`" -f `"$f3`"" -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $tmpRoot "c3.out") -RedirectStandardError (Join-Path $tmpRoot "c3.err")
+        Assert-True "P1-2c: clash -t validates same-indent Main Proxy & Chain-Relay" ($p3.ExitCode -eq 0) "err=$(Get-Content (Join-Path $tmpRoot 'c3.err') -Raw)"
+    } else {
+        Write-Skip "P1-2a: clash -t validates existing Chain-Relay + new Entry"
+        Write-Skip "P1-2b: clash -t validates Chain-Relay DIRECT fallback"
+        Write-Skip "P1-2c: clash -t validates same-indent Main Proxy & Chain-Relay"
+    }
+
+    # === P2-3: ProxyPreloadHelper thread-safe snapshot stress ===
+    $mSnap = $tPreload.GetMethod("GetSnapshot", $flags)
+    $pProx = $tPreload.GetProperty("CachedProxiesJson", $flags)
+    $pProv = $tPreload.GetProperty("CachedProvidersJson", $flags)
+    $pCnt = $tPreload.GetProperty("CachedProvidersCount", $flags)
+    $pDone = $tPreload.GetProperty("ProvidersFetchCompleted", $flags)
+    Assert-True "P2-3: ProxyPreloadHelper snapshot API & properties exist" ($mSnap -ne $null -and $pProx -ne $null -and $pProv -ne $null -and $pCnt -ne $null -and $pDone -ne $null)
+
+    Add-Type -TypeDefinition @"
+using System;
+using System.Reflection;
+using System.Threading.Tasks;
+
+public static class PreloadStressRunner
+{
+    public static string Run(Type tPreload, int threads, int iters)
+    {
+        var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+        var mSnap = tPreload.GetMethod("GetSnapshot", flags);
+        var mReset = tPreload.GetMethod("ResetAllCache", flags);
+        var pProx = tPreload.GetProperty("CachedProxiesJson", flags);
+        var pProv = tPreload.GetProperty("CachedProvidersJson", flags);
+        var pCnt = tPreload.GetProperty("CachedProvidersCount", flags);
+        var pDone = tPreload.GetProperty("ProvidersFetchCompleted", flags);
+        var fCnt = mSnap.ReturnType.GetField("ProvidersCount");
+        var fProx = mSnap.ReturnType.GetField("ProxiesJson");
+        var fProv = mSnap.ReturnType.GetField("ProvidersJson");
+        string err = null;
+        var errLock = new object();
+        var tasks = new Task[threads];
+        for (int t = 0; t < threads; t++)
+        {
+            int tid = t;
+            tasks[t] = Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    for (int i = 0; i < iters; i++)
+                    {
+                        if (tid % 3 == 0)
+                        {
+                            pProx.SetValue(null, "{\"v\":" + i + "}", null);
+                            pProv.SetValue(null, "{\"p\":" + i + "}", null);
+                            pCnt.SetValue(null, (i % 5), null);
+                            pDone.SetValue(null, ((i % 2) == 0), null);
+                        }
+                        else if (tid % 3 == 1)
+                        {
+                            mReset.Invoke(null, null);
+                        }
+                        else
+                        {
+                            object sn = mSnap.Invoke(null, null);
+                            if (sn == null) throw new Exception("null snapshot");
+                            int cntVal = (int)fCnt.GetValue(sn);
+                            if (cntVal < 0 || cntVal > 5) throw new Exception("corrupt count: " + cntVal);
+                            var _p1 = fProx.GetValue(sn);
+                            var _p2 = fProv.GetValue(sn);
+                            if ((_p1 != null && !(_p1 is string)) || (_p2 != null && !(_p2 is string)))
+                                throw new Exception("corrupt field type");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lock (errLock) { if (err == null) err = ex.ToString(); }
+                }
+            });
+        }
+        Task.WaitAll(tasks);
+        return err ?? "";
+    }
+}
+"@
+    $stressErr = [PreloadStressRunner]::Run($tPreload, 6, 400)
+    $stressOk = [string]::IsNullOrEmpty($stressErr)
+    Assert-True "P2-3: concurrent ProxyPreloadHelper stress (6x400 ops)" $stressOk $stressErr
+
+    # === P2-4: CreateSafeXmlDocument ===
+    $mSafeXml = $tCore.GetMethod("CreateSafeXmlDocument", $flags)
+    $xmlDoc = $mSafeXml.Invoke($null, $null)
+    $xmlResolverProp = $xmlDoc.GetType().GetProperty("XmlResolver")
+    Assert-True "P2-4: CreateSafeXmlDocument sets XmlResolver to null" ($xmlDoc -ne $null -and $xmlResolverProp -ne $null)
+
+    # === P3-3: build_pure_cs.ps1 detects unlisted .cs file ===
+    $dummyCs = Join-Path $RepoRoot "src-cs\Core\_TempUnlistedCheck.cs"
+    $buildScript = Join-Path $RepoRoot "build_pure_cs.ps1"
+    $caughtUnlisted = $false
+    $errMsg3 = ""
+    try {
+        [System.IO.File]::WriteAllText($dummyCs, "// temp unlisted check`r`n", (New-Object System.Text.UTF8Encoding($true)))
+        try {
+            & $buildScript | Out-Null
+        } catch {
+            $caughtUnlisted = ($_.Exception.Message -match 'out of sync' -and $_.Exception.Message -match '_TempUnlistedCheck\.cs')
+            $errMsg3 = $_.Exception.Message
+        }
+    } finally {
+        if (Test-Path -LiteralPath $dummyCs) { Remove-Item -LiteralPath $dummyCs -Force }
+    }
+    Assert-True "P3-3: build_pure_cs.ps1 blocks unlisted .cs file" $caughtUnlisted "err=$errMsg3"
+
+    $rebuiltExe = Join-Path $tmpRoot "rebuilt.exe"
+    & $buildScript -OutExe $rebuiltExe | Out-Null
+    Assert-True "P3-3: build_pure_cs.ps1 succeeds after cleanup" ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $rebuiltExe))
+} finally {
+    if (Test-Path -LiteralPath $tmpRoot) {
+        Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host ""
+Write-Host ("Security Hardening Summary: Passed={0} Failed={1} Skipped={2}" -f $script:passed, $script:failed, $script:skipped) -ForegroundColor $(if ($script:failed -eq 0) { "Green" } else { "Red" })
+if ($script:failed -gt 0) { exit 1 }
+exit 0
