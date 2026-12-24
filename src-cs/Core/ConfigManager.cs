@@ -54,21 +54,24 @@ namespace dekisugiwin.Core
 
         public static string GetRunMode()
         {
-            try
+            lock (CoreLifecycleEngine.SettingsXmlLock)
             {
-                if (File.Exists(SettingsPath))
+                try
                 {
-                    XmlDocument doc = new XmlDocument();
-                    doc.Load(SettingsPath);
-                    var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("RunMode") : null;
-                    if (node != null && !string.IsNullOrEmpty(node.InnerText))
+                    if (File.Exists(SettingsPath))
                     {
-                        return node.InnerText.Trim().ToLower();
+                        XmlDocument doc = new XmlDocument();
+                        doc.Load(SettingsPath);
+                        var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("RunMode") : null;
+                        if (node != null && !string.IsNullOrEmpty(node.InnerText))
+                        {
+                            return node.InnerText.Trim().ToLower();
+                        }
                     }
                 }
+                catch {}
+                return "custom";
             }
-            catch {}
-            return "custom";
         }
 
         public static void SetRunMode(string mode)

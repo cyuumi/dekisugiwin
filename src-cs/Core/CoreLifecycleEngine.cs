@@ -265,92 +265,103 @@ namespace dekisugiwin.Core
     public static string RuntimeConfigPath { get { return Path.Combine(ConfigDir, "runtime.yaml"); } }
     public static string LegacyOverridePath { get { return Path.Combine(ConfigDir, "override.yaml"); } }
     private static readonly object _legacyMigrateLock = new object();
+    internal static readonly object SettingsXmlLock = new object();
     public static string ClashPath { get { return Path.Combine(BaseDir, "bin", "clash-amd64.exe"); } }
     public static string LogDir { get { return Path.Combine(ConfigDir, "log"); } }
 
     public static bool StartMinimizedFlag = false;
 
     public static string EnsureSettingsXml() {
-        try {
-            string sp = SettingsPath;
-            if (!File.Exists(sp)) {
-                string dir = Path.GetDirectoryName(sp);
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                string initXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><dekisugiconfig><RunMode>custom</RunMode><AutoStart>false</AutoStart><UwpExempt>false</UwpExempt></dekisugiconfig>";
-                File.WriteAllText(sp, initXml, Encoding.UTF8);
+        lock (SettingsXmlLock) {
+            try {
+                string sp = SettingsPath;
+                if (!File.Exists(sp)) {
+                    string dir = Path.GetDirectoryName(sp);
+                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    string initXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><dekisugiconfig><RunMode>custom</RunMode><AutoStart>false</AutoStart><UwpExempt>false</UwpExempt></dekisugiconfig>";
+                    File.WriteAllText(sp, initXml, Encoding.UTF8);
+                }
+                return sp;
+            } catch {
+                return SettingsPath;
             }
-            return sp;
-        } catch {
-            return SettingsPath;
         }
     }
 
     public static string GetRunMode() {
-        try {
-            EnsureSettingsXml();
-            if (File.Exists(SettingsPath)) {
-                var doc = new XmlDocument();
-                doc.Load(SettingsPath);
-                var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("RunMode") : null;
-                if (node != null && !string.IsNullOrEmpty(node.InnerText)) {
-                    string m = node.InnerText.Trim().ToLowerInvariant();
-                    return (m == "native") ? "native" : "custom";
+        lock (SettingsXmlLock) {
+            try {
+                EnsureSettingsXml();
+                if (File.Exists(SettingsPath)) {
+                    var doc = new XmlDocument();
+                    doc.Load(SettingsPath);
+                    var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("RunMode") : null;
+                    if (node != null && !string.IsNullOrEmpty(node.InnerText)) {
+                        string m = node.InnerText.Trim().ToLowerInvariant();
+                        return (m == "native") ? "native" : "custom";
+                    }
                 }
-            }
-        } catch {}
-        return "custom";
+            } catch {}
+            return "custom";
+        }
     }
 
     public static void SetRunMode(string mode) {
-        try {
-            EnsureSettingsXml();
-            string val = (mode != null && mode.Trim().ToLowerInvariant() == "native") ? "native" : "custom";
-            var doc = new XmlDocument();
-            doc.Load(SettingsPath);
-            var root = doc.DocumentElement;
-            if (root != null) {
-                var node = root.SelectSingleNode("RunMode");
-                if (node == null) {
-                    node = doc.CreateElement("RunMode");
-                    root.AppendChild(node);
+        lock (SettingsXmlLock) {
+            try {
+                EnsureSettingsXml();
+                string val = (mode != null && mode.Trim().ToLowerInvariant() == "native") ? "native" : "custom";
+                var doc = new XmlDocument();
+                doc.Load(SettingsPath);
+                var root = doc.DocumentElement;
+                if (root != null) {
+                    var node = root.SelectSingleNode("RunMode");
+                    if (node == null) {
+                        node = doc.CreateElement("RunMode");
+                        root.AppendChild(node);
+                    }
+                    node.InnerText = val;
+                    doc.Save(SettingsPath);
                 }
-                node.InnerText = val;
-                doc.Save(SettingsPath);
+            } catch (Exception ex) {
+                AppLogger.Error("SetRunMode", ex);
             }
-        } catch (Exception ex) {
-            AppLogger.Error("SetRunMode", ex);
         }
     }
 
     public static string GetNativeUrl() {
-        try {
-            EnsureSettingsXml();
-            if (File.Exists(SettingsPath)) {
-                var doc = new XmlDocument();
-                doc.Load(SettingsPath);
-                var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("NativeUrl") : null;
-                if (node != null) return node.InnerText.Trim();
-            }
-        } catch {}
-        return "";
+        lock (SettingsXmlLock) {
+            try {
+                EnsureSettingsXml();
+                if (File.Exists(SettingsPath)) {
+                    var doc = new XmlDocument();
+                    doc.Load(SettingsPath);
+                    var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("NativeUrl") : null;
+                    if (node != null) return node.InnerText.Trim();
+                }
+            } catch {}
+            return "";
+        }
     }
 
     public static void SetNativeUrl(string url) {
-        try {
-            EnsureSettingsXml();
-            var doc = new XmlDocument();
-            doc.Load(SettingsPath);
-            var root = doc.DocumentElement;
-            if (root != null) {
-                var node = root.SelectSingleNode("NativeUrl");
-                if (node == null) {
-                    node = doc.CreateElement("NativeUrl");
-                    root.AppendChild(node);
+        lock (SettingsXmlLock) {
+            try {
+                EnsureSettingsXml();
+                var doc = new XmlDocument();
+                doc.Load(SettingsPath);
+                var root = doc.DocumentElement;
+                if (root != null) {
+                    var node = root.SelectSingleNode("NativeUrl");
+                    if (node == null) {
+                        node = doc.CreateElement("NativeUrl");
+                        root.AppendChild(node);
+                    }
+                    node.InnerText = (url != null) ? url.Trim() : "";
+                    doc.Save(SettingsPath);
                 }
-                node.InnerText = (url != null) ? url.Trim() : "";
-                doc.Save(SettingsPath);
-            }
-        } catch {}
+            } catch {}
+        }
     }
 
     public static string ExtractCoreErrorMessage(string rawOutput) {
@@ -836,18 +847,20 @@ namespace dekisugiwin.Core
     }
 
     public static string GetOriginalUiBlock() {
-        try {
-            EnsureSettingsXml();
-            if (File.Exists(SettingsPath)) {
-                var doc = new XmlDocument();
-                doc.Load(SettingsPath);
-                var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("OriginalUi") : null;
-                if (node != null && !string.IsNullOrEmpty(node.InnerText)) {
-                    return node.InnerText.Trim();
+        lock (SettingsXmlLock) {
+            try {
+                EnsureSettingsXml();
+                if (File.Exists(SettingsPath)) {
+                    var doc = new XmlDocument();
+                    doc.Load(SettingsPath);
+                    var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("OriginalUi") : null;
+                    if (node != null && !string.IsNullOrEmpty(node.InnerText)) {
+                        return node.InnerText.Trim();
+                    }
                 }
-            }
-        } catch {}
-        return "mixed-port: 7890\r\nredir-port: 7891\r\ntproxy-port: 1536\r\nexternal-controller: 127.0.0.1:9090\r\nexternal-ui-url: \"https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip\"\r\nexternal-ui: \"./Web/Zash/\"\r\nsecret: \"\"\r\nallow-lan: true";
+            } catch {}
+            return "mixed-port: 7890\r\nredir-port: 7891\r\ntproxy-port: 1536\r\nexternal-controller: 127.0.0.1:9090\r\nexternal-ui-url: \"https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip\"\r\nexternal-ui: \"./Web/Zash/\"\r\nsecret: \"\"\r\nallow-lan: true";
+        }
     }
 
     public static string GetActiveBaseConfigPath() {
@@ -953,7 +966,6 @@ namespace dekisugiwin.Core
         return YamlMergeEngine.HasEffectiveOverrideContent(ReadOverridePartText(partName));
     }
 
-    private static readonly object _disabledOvLock = new object();
     private static readonly string[] BlockOverrideParts = new string[] { "dns", "sniffer", "hosts", "rules" };
 
     private static bool IsBlockOverridePart(string partName) {
@@ -992,7 +1004,7 @@ namespace dekisugiwin.Core
     }
 
     private static HashSet<string> GetDisabledOverrideParts() {
-        lock (_disabledOvLock) {
+        lock (SettingsXmlLock) {
             try {
                 if (File.Exists(SettingsPath)) {
                     var doc = new XmlDocument();
@@ -1008,7 +1020,7 @@ namespace dekisugiwin.Core
     }
 
     private static void SaveDisabledOverrideParts(HashSet<string> disabledSet) {
-        lock (_disabledOvLock) {
+        lock (SettingsXmlLock) {
             try {
                 EnsureSettingsXml();
                 var doc = new XmlDocument();
@@ -1820,11 +1832,9 @@ namespace dekisugiwin.Core
     public static bool IsLocalOrInvalidProxyServer(string proxyServer) {
         if (string.IsNullOrWhiteSpace(proxyServer)) return true;
         string[] parts = proxyServer.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
-        bool sawAny = false;
         for (int i = 0; i < parts.Length; i++) {
             string seg = parts[i].Trim();
             if (string.IsNullOrEmpty(seg)) continue;
-            sawAny = true;
             int eqIdx = seg.IndexOf('=');
             if (eqIdx > 0) {
                 seg = seg.Substring(eqIdx + 1).Trim();
@@ -1837,48 +1847,52 @@ namespace dekisugiwin.Core
                 lower == "0.0.0.0" || lower.StartsWith("0.0.0.0:", StringComparison.Ordinal);
             if (!isLocal) return false;
         }
-        return sawAny || true;
+        return true;
     }
 
     private static void TrySaveOriginalSystemProxyToSettings(int enable, string server, string ovr) {
-        try {
-            EnsureSettingsXml();
-            var doc = new XmlDocument();
-            doc.XmlResolver = null;
-            doc.Load(SettingsPath);
-            var root = doc.DocumentElement;
-            if (root == null) return;
-            if (root.SelectSingleNode("SavedSystemProxy") != null) return;
-            var el = doc.CreateElement("SavedSystemProxy");
-            el.SetAttribute("Enable", enable == 1 ? "1" : "0");
-            el.SetAttribute("Server", server ?? "");
-            el.SetAttribute("Override", ovr ?? "");
-            root.AppendChild(el);
-            doc.Save(SettingsPath);
-        } catch {}
+        lock (SettingsXmlLock) {
+            try {
+                EnsureSettingsXml();
+                var doc = new XmlDocument();
+                doc.XmlResolver = null;
+                doc.Load(SettingsPath);
+                var root = doc.DocumentElement;
+                if (root == null) return;
+                if (root.SelectSingleNode("SavedSystemProxy") != null) return;
+                var el = doc.CreateElement("SavedSystemProxy");
+                el.SetAttribute("Enable", enable == 1 ? "1" : "0");
+                el.SetAttribute("Server", server ?? "");
+                el.SetAttribute("Override", ovr ?? "");
+                root.AppendChild(el);
+                doc.Save(SettingsPath);
+            } catch {}
+        }
     }
 
     private static bool TryPopSavedSystemProxyFromSettings(out int enable, out string server, out string ovr) {
         enable = 0;
         server = "";
         ovr = "";
-        try {
-            if (!File.Exists(SettingsPath)) return false;
-            var doc = new XmlDocument();
-            doc.XmlResolver = null;
-            doc.Load(SettingsPath);
-            var root = doc.DocumentElement;
-            if (root == null) return false;
-            var el = root.SelectSingleNode("SavedSystemProxy") as XmlElement;
-            if (el == null) return false;
-            enable = (el.GetAttribute("Enable") == "1") ? 1 : 0;
-            server = el.GetAttribute("Server") ?? "";
-            ovr = el.GetAttribute("Override") ?? "";
-            root.RemoveChild(el);
-            doc.Save(SettingsPath);
-            return true;
-        } catch {
-            return false;
+        lock (SettingsXmlLock) {
+            try {
+                if (!File.Exists(SettingsPath)) return false;
+                var doc = new XmlDocument();
+                doc.XmlResolver = null;
+                doc.Load(SettingsPath);
+                var root = doc.DocumentElement;
+                if (root == null) return false;
+                var el = root.SelectSingleNode("SavedSystemProxy") as XmlElement;
+                if (el == null) return false;
+                enable = (el.GetAttribute("Enable") == "1") ? 1 : 0;
+                server = el.GetAttribute("Server") ?? "";
+                ovr = el.GetAttribute("Override") ?? "";
+                root.RemoveChild(el);
+                doc.Save(SettingsPath);
+                return true;
+            } catch {
+                return false;
+            }
         }
     }
 
@@ -2817,13 +2831,17 @@ namespace dekisugiwin.Core
             }
         } else {
             string tunBlock = "";
-            if (!string.IsNullOrEmpty(settingsPath) && File.Exists(settingsPath)) {
-                try {
-                    var doc = new XmlDocument();
-                    doc.Load(settingsPath);
-                    var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("TunConfig") : null;
-                    if (node != null) tunBlock = node.InnerText;
-                } catch {}
+            if (!string.IsNullOrEmpty(settingsPath)) {
+                lock (SettingsXmlLock) {
+                    if (File.Exists(settingsPath)) {
+                        try {
+                            var doc = new XmlDocument();
+                            doc.Load(settingsPath);
+                            var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("TunConfig") : null;
+                            if (node != null) tunBlock = node.InnerText;
+                        } catch {}
+                    }
+                }
             }
             if (string.IsNullOrEmpty(tunBlock)) {
                 tunBlock = "tun:\r\n  enable: false\r\n  device: Meta\r\n  stack: gvisor\r\n  dns-hijack:\r\n    - any:53\r\n    - tcp://any:53\r\n  udp-timeout: 300\r\n  auto-route: true\r\n  auto-redirect: false\r\n  auto-detect-interface: true\r\n  inet6-address:\r\n    - fdfe:dcba:9876::1/126\r\n  exclude-interface:\r\n    - vgate0\r\n    - tun0\r\n    - utun8\r\n  route-exclude-address:\r\n    - 172.30.0.0/15\r\n    - 192.168.137.0/24\r\n    - 169.254.0.0/16\r\n    - 224.0.0.0/4\r\n    - 255.255.255.255/32\r\n    - 2000::/3\r\n  exclude-package:\r\n    - com.heytap.accessory\r\n    - com.oplus.linker\r\n    - com.coloros.oshare\r\n    - com.oplus.pantanal.ums\r\n    - com.heytap.mydevices\r\n    - com.oplus.cast";

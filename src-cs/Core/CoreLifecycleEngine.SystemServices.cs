@@ -159,21 +159,23 @@ namespace dekisugiwin.Core
     }
 
     public static void SetAutoStartSetting(bool enable) {
-        try {
-            EnsureSettingsXml();
-            var doc = new XmlDocument();
-            doc.Load(SettingsPath);
-            var root = doc.DocumentElement;
-            if (root != null) {
-                var node = root.SelectSingleNode("AutoStart");
-                if (node == null) {
-                    node = doc.CreateElement("AutoStart");
-                    root.AppendChild(node);
+        lock (SettingsXmlLock) {
+            try {
+                EnsureSettingsXml();
+                var doc = new XmlDocument();
+                doc.Load(SettingsPath);
+                var root = doc.DocumentElement;
+                if (root != null) {
+                    var node = root.SelectSingleNode("AutoStart");
+                    if (node == null) {
+                        node = doc.CreateElement("AutoStart");
+                        root.AppendChild(node);
+                    }
+                    node.InnerText = enable.ToString().ToLowerInvariant();
+                    doc.Save(SettingsPath);
                 }
-                node.InnerText = enable.ToString().ToLowerInvariant();
-                doc.Save(SettingsPath);
-            }
-        } catch {}
+            } catch {}
+        }
     }
 
     public static bool SetAutoStart(bool enable) {
@@ -306,12 +308,14 @@ namespace dekisugiwin.Core
         try {
             EnsureSettingsXml();
             bool settingTrue = false;
-            if (File.Exists(SettingsPath)) {
-                var doc = new XmlDocument();
-                doc.Load(SettingsPath);
-                var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("UwpExempt") : null;
-                if (node != null) {
-                    settingTrue = (node.InnerText.Trim().ToLowerInvariant() == "true");
+            lock (SettingsXmlLock) {
+                if (File.Exists(SettingsPath)) {
+                    var doc = new XmlDocument();
+                    doc.Load(SettingsPath);
+                    var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("UwpExempt") : null;
+                    if (node != null) {
+                        settingTrue = (node.InnerText.Trim().ToLowerInvariant() == "true");
+                    }
                 }
             }
             if (!settingTrue) return false;
@@ -327,22 +331,24 @@ namespace dekisugiwin.Core
     }
 
     public static void SetUwpExemptSetting(bool enable) {
-        try {
-            EnsureSettingsXml();
-            var doc = new XmlDocument();
-            doc.Load(SettingsPath);
-            var root = doc.DocumentElement;
-            if (root != null) {
-                var node = root.SelectSingleNode("UwpExempt");
-                if (node == null) {
-                    node = doc.CreateElement("UwpExempt");
-                    root.AppendChild(node);
+        lock (SettingsXmlLock) {
+            try {
+                EnsureSettingsXml();
+                var doc = new XmlDocument();
+                doc.Load(SettingsPath);
+                var root = doc.DocumentElement;
+                if (root != null) {
+                    var node = root.SelectSingleNode("UwpExempt");
+                    if (node == null) {
+                        node = doc.CreateElement("UwpExempt");
+                        root.AppendChild(node);
+                    }
+                    node.InnerText = enable.ToString().ToLowerInvariant();
+                    doc.Save(SettingsPath);
                 }
-                node.InnerText = enable.ToString().ToLowerInvariant();
-                doc.Save(SettingsPath);
+            } catch (Exception ex) {
+                AppLogger.Error("SetUwpExemptSetting", ex);
             }
-        } catch (Exception ex) {
-            AppLogger.Error("SetUwpExemptSetting", ex);
         }
     }
 

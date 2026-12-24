@@ -223,6 +223,7 @@ public static class GroupIconHelper {
         _cacheOrder.Enqueue(url);
         while (_memoryCache.Count > MaxMemoryCacheEntries && _cacheOrder.Count > 0) {
             string oldest = _cacheOrder.Dequeue();
+            // 故意不立即 Dispose：UI 控件 OnPaint 可能仍持有该 Image 引用，立即释放会抛 "Parameter is not valid"，交由 GC 终结器回收。
             _memoryCache.Remove(oldest);
         }
     }
