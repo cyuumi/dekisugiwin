@@ -60,7 +60,7 @@ namespace dekisugiwin.Core
                 {
                     if (File.Exists(SettingsPath))
                     {
-                        XmlDocument doc = new XmlDocument();
+                        XmlDocument doc = CoreLifecycleEngine.CreateSafeXmlDocument();
                         doc.Load(SettingsPath);
                         var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("RunMode") : null;
                         if (node != null && !string.IsNullOrEmpty(node.InnerText))

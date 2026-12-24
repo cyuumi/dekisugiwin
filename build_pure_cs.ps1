@@ -92,6 +92,39 @@ $sourceFiles = @(
     (Join-Path $SrcCsDir "Program.cs")
 )
 
+# Verify source list stays in sync with disk (prevents accidental omissions without blind globbing)
+$listedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+$missingOnDisk = New-Object System.Collections.Generic.List[string]
+foreach ($sf in $sourceFiles) {
+    $full = [System.IO.Path]::GetFullPath($sf)
+    [void]$listedSet.Add($full)
+    if (-not (Test-Path -LiteralPath $full)) {
+        $missingOnDisk.Add($full)
+    }
+}
+$unlistedOnDisk = New-Object System.Collections.Generic.List[string]
+$diskFiles = Get-ChildItem -Path $SrcCsDir -Recurse -Filter "*.cs" -File
+foreach ($df in $diskFiles) {
+    $rel = $df.FullName.Substring($SrcCsDir.Length).TrimStart('\', '/')
+    $segments = $rel -split '[\\/]'
+    $isHidden = $false
+    foreach ($seg in $segments) {
+        if ($seg.StartsWith(".")) { $isHidden = $true; break }
+    }
+    if ($isHidden) { continue }
+    $full = [System.IO.Path]::GetFullPath($df.FullName)
+    if (-not $listedSet.Contains($full)) {
+        $unlistedOnDisk.Add($full)
+    }
+}
+if ($missingOnDisk.Count -gt 0 -or $unlistedOnDisk.Count -gt 0) {
+    $msgLines = New-Object System.Collections.Generic.List[string]
+    $msgLines.Add("build_pure_cs.ps1 sourceFiles list is out of sync with src-cs:")
+    foreach ($m in $missingOnDisk) { $msgLines.Add("  [Missing on disk] $m") }
+    foreach ($u in $unlistedOnDisk) { $msgLines.Add("  [Unlisted in script] $u") }
+    throw ($msgLines -join "`r`n")
+}
+
 $icoPath = Join-Path $RepoRoot "app_icon.ico"
 $manifestPath = Join-Path $RepoRoot "app.manifest"
 $stageDir = Join-Path $BuildDir (".purecs_stage_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))

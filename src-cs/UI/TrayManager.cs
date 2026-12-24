@@ -206,8 +206,10 @@ namespace dekisugiwin.UI
             }
             try
             {
-                Icon assoc = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-                if (assoc != null) return new Icon(assoc, w, h);
+                using (Icon assoc = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
+                {
+                    if (assoc != null) return new Icon(assoc, w, h);
+                }
             }
             catch {}
             return SystemIcons.Application;

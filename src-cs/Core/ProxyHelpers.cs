@@ -721,6 +721,44 @@ public class ProxyProviderUpdateHelper {
         return Regex.Replace(msg, "(https?://[^/\\s\"?]+/[^\\s\"?]*)\\?[^\\s\"]+", m => m.Groups[1].Value + "?...");
     }
 
+    internal static string ResolveSafeProviderDestPath(string configFilePath, string providerName, string subPath) {
+        try {
+            if (string.IsNullOrEmpty(configFilePath)) return null;
+            string cfgDir = System.IO.Path.GetDirectoryName(configFilePath);
+            if (string.IsNullOrEmpty(cfgDir)) return null;
+
+            string fullCfgDir = System.IO.Path.GetFullPath(cfgDir)
+                .TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+            string cfgPrefix = fullCfgDir + System.IO.Path.DirectorySeparatorChar;
+            string cleanSub = (subPath ?? "").Trim().Replace('/', System.IO.Path.DirectorySeparatorChar);
+
+            if (!string.IsNullOrEmpty(cleanSub)) {
+                if (System.IO.Path.IsPathRooted(cleanSub)) return null;
+                string candidate = System.IO.Path.GetFullPath(System.IO.Path.Combine(fullCfgDir, cleanSub));
+                if (!candidate.StartsWith(cfgPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+                return candidate;
+            }
+
+            if (string.IsNullOrWhiteSpace(providerName)) return null;
+            if (providerName.IndexOf('/') >= 0 ||
+                providerName.IndexOf('\\') >= 0 ||
+                providerName.IndexOf(':') >= 0 ||
+                providerName.IndexOf("..", StringComparison.Ordinal) >= 0) {
+                return null;
+            }
+            char[] invalidNameChars = System.IO.Path.GetInvalidFileNameChars();
+            if (providerName.IndexOfAny(invalidNameChars) >= 0) return null;
+
+            string proxiesDir = System.IO.Path.Combine(fullCfgDir, "proxies");
+            string proxiesPrefix = proxiesDir + System.IO.Path.DirectorySeparatorChar;
+            string fallbackCandidate = System.IO.Path.GetFullPath(System.IO.Path.Combine(proxiesDir, providerName + ".yaml"));
+            if (!fallbackCandidate.StartsWith(proxiesPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+            return fallbackCandidate;
+        } catch {
+            return null;
+        }
+    }
+
     private static bool TrySChannelFallbackUpdate(string cleanBase, string providerName, string configFilePath, int localProxyPort) {
         string subUrl, subPath;
         if (!TryReadProviderConfig(configFilePath, providerName, out subUrl, out subPath)) return false;
@@ -731,11 +769,11 @@ public class ProxyProviderUpdateHelper {
             try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch {}
         }
 
-        string cfgDir = System.IO.Path.GetDirectoryName(configFilePath) ?? "";
-        string cleanSub = (subPath ?? "").Replace('/', System.IO.Path.DirectorySeparatorChar);
-        string destPath = string.IsNullOrEmpty(cleanSub)
-            ? System.IO.Path.Combine(System.IO.Path.Combine(cfgDir, "proxies"), providerName + ".yaml")
-            : (System.IO.Path.IsPathRooted(cleanSub) ? cleanSub : System.IO.Path.GetFullPath(System.IO.Path.Combine(cfgDir, cleanSub)));
+        string destPath = ResolveSafeProviderDestPath(configFilePath, providerName, subPath);
+        if (string.IsNullOrEmpty(destPath)) {
+            AppLogger.Error("ProxyUpdate(" + providerName + ")", "Blocked unsafe provider path: " + (subPath ?? ""));
+            return false;
+        }
         string destDir = System.IO.Path.GetDirectoryName(destPath);
         if (!string.IsNullOrEmpty(destDir) && !System.IO.Directory.Exists(destDir)) System.IO.Directory.CreateDirectory(destDir);
 

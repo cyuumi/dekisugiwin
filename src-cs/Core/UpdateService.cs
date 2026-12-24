@@ -657,16 +657,18 @@ namespace dekisugiwin.Core
                     string currentExe = Application.ExecutablePath;
                     try
                     {
+                        int curPid = Process.GetCurrentProcess().Id;
                         Process.Start(new ProcessStartInfo
                         {
-                            FileName = "cmd.exe",
-                            Arguments = "/c ping 127.0.0.1 -n 2 >nul & start \"\" \"" + currentExe + "\"",
-                            WindowStyle = ProcessWindowStyle.Hidden,
-                            CreateNoWindow = true,
+                            FileName = currentExe,
+                            Arguments = "-RestartWait " + curPid,
                             UseShellExecute = false
                         });
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Error("SelfUpdate.Restart", ex);
+                    }
                     Application.Exit();
                     Environment.Exit(0);
                 }

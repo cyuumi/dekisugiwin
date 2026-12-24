@@ -29,9 +29,10 @@ namespace dekisugiwin
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            // 2. CLI 子命令优先处理（先于单实例互斥检查，防止与主进程死锁）
+            // 2. 自更新重启等待与 CLI 子命令优先处理（先于单实例互斥检查，防止与主进程死锁）
             if (args != null && args.Length > 0)
             {
+                CoreLifecycleEngine.HandleRestartWaitArg(args);
                 if (CoreLifecycleEngine.ProcessCommandLineArgs(args))
                 {
                     return;

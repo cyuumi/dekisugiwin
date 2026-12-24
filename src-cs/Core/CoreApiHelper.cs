@@ -336,20 +336,69 @@ public class CoreApiHelper {
         }
     }
     public class ProxyPreloadHelper {
-        public static string CachedProxiesJson = null;
-        public static string CachedProvidersJson = null;
-        public static int CachedProvidersCount = 0;
-        public static volatile bool ProvidersFetchCompleted = false;
+        public sealed class PreloadSnapshot {
+            public readonly string ProxiesJson;
+            public readonly string ProvidersJson;
+            public readonly int ProvidersCount;
+            public readonly bool ProvidersFetchCompleted;
+            public readonly long Version;
+
+            public PreloadSnapshot(string proxiesJson, string providersJson, int providersCount, bool providersFetchCompleted, long version) {
+                ProxiesJson = proxiesJson;
+                ProvidersJson = providersJson;
+                ProvidersCount = providersCount;
+                ProvidersFetchCompleted = providersFetchCompleted;
+                Version = version;
+            }
+        }
+
+        private static readonly object _cacheLock = new object();
+        private static string _cachedProxiesJson = null;
+        private static string _cachedProvidersJson = null;
+        private static int _cachedProvidersCount = 0;
+        private static bool _providersFetchCompleted = false;
         private static long _preloadVersion = 0;
+        private static PreloadSnapshot _snapshot = new PreloadSnapshot(null, null, 0, false, 0);
         private static int _preloadingProxies = 0;
         private static int _preloadingProviders = 0;
 
+        private static void RebuildSnapshotLocked() {
+            _snapshot = new PreloadSnapshot(_cachedProxiesJson, _cachedProvidersJson, _cachedProvidersCount, _providersFetchCompleted, _preloadVersion);
+        }
+
+        public static string CachedProxiesJson {
+            get { lock (_cacheLock) { return _cachedProxiesJson; } }
+            set { lock (_cacheLock) { _cachedProxiesJson = value; RebuildSnapshotLocked(); } }
+        }
+
+        public static string CachedProvidersJson {
+            get { lock (_cacheLock) { return _cachedProvidersJson; } }
+            set { lock (_cacheLock) { _cachedProvidersJson = value; RebuildSnapshotLocked(); } }
+        }
+
+        public static int CachedProvidersCount {
+            get { lock (_cacheLock) { return _cachedProvidersCount; } }
+            set { lock (_cacheLock) { _cachedProvidersCount = value; RebuildSnapshotLocked(); } }
+        }
+
+        public static bool ProvidersFetchCompleted {
+            get { lock (_cacheLock) { return _providersFetchCompleted; } }
+            set { lock (_cacheLock) { _providersFetchCompleted = value; RebuildSnapshotLocked(); } }
+        }
+
+        public static PreloadSnapshot GetSnapshot() {
+            lock (_cacheLock) { return _snapshot; }
+        }
+
         public static long GetPreloadVersion() {
-            return Interlocked.Read(ref _preloadVersion);
+            lock (_cacheLock) { return _preloadVersion; }
         }
 
         private static void BumpVersion() {
-            Interlocked.Increment(ref _preloadVersion);
+            lock (_cacheLock) {
+                _preloadVersion++;
+                RebuildSnapshotLocked();
+            }
         }
 
         public static bool HasRealProxies(string json) {
@@ -376,9 +425,16 @@ public class CoreApiHelper {
                             string pJson = CoreApiHelper.HttpGet(cleanBase + "/proxies", 3000, "");
                             if (!string.IsNullOrEmpty(pJson) && HasRealProxies(pJson)) {
                                 hasAnyReal = true;
-                                if (!string.Equals(CachedProxiesJson, pJson, StringComparison.Ordinal)) {
-                                    CachedProxiesJson = pJson;
-                                    BumpVersion();
+                                bool updated = false;
+                                lock (_cacheLock) {
+                                    if (!string.Equals(_cachedProxiesJson, pJson, StringComparison.Ordinal)) {
+                                        _cachedProxiesJson = pJson;
+                                        _preloadVersion++;
+                                        RebuildSnapshotLocked();
+                                        updated = true;
+                                    }
+                                }
+                                if (updated) {
                                     stableTicks = 0;
                                 } else {
                                     stableTicks++;
@@ -393,7 +449,7 @@ public class CoreApiHelper {
                         }
                     } catch {}
                     finally {
-                        _preloadingProxies = 0;
+                        Interlocked.Exchange(ref _preloadingProxies, 0);
                     }
                 });
             }
@@ -411,22 +467,30 @@ public class CoreApiHelper {
                                 var extMatches = Regex.Matches(provJson, "\"vehicleType\"\\s*:\\s*\"(?!Compatible)[^\"]+\"");
                                 int extTotal = extMatches.Count;
                                 int extLoaded = Regex.Matches(provJson, "\"updatedAt\"\\s*:\\s*\"(?!0001-)\\d{4}-").Count;
-                                if (extTotal > 0) {
-                                    CachedProvidersCount = extTotal;
-                                }
-                                bool changed = !string.Equals(CachedProvidersJson, provJson, StringComparison.Ordinal);
-                                CachedProvidersJson = provJson;
-                                if (changed || extLoaded > lastLoadedCount) {
-                                    BumpVersion();
+                                lock (_cacheLock) {
+                                    if (extTotal > 0) {
+                                        _cachedProvidersCount = extTotal;
+                                    }
+                                    bool changed = !string.Equals(_cachedProvidersJson, provJson, StringComparison.Ordinal);
+                                    _cachedProvidersJson = provJson;
+                                    if (changed || extLoaded > lastLoadedCount) {
+                                        _preloadVersion++;
+                                    }
+                                    RebuildSnapshotLocked();
                                 }
                                 if (extLoaded > lastLoadedCount) {
                                     lastLoadedCount = extLoaded;
                                     // 外置 provider 新加载后，立刻联动拉一次 /proxies 以补全区域组（如 Main / JP）
                                     try {
                                         string latestProxies = CoreApiHelper.HttpGet(cleanBase + "/proxies", 3000, "");
-                                        if (!string.IsNullOrEmpty(latestProxies) && !string.Equals(CachedProxiesJson, latestProxies, StringComparison.Ordinal)) {
-                                            CachedProxiesJson = latestProxies;
-                                            BumpVersion();
+                                        if (!string.IsNullOrEmpty(latestProxies)) {
+                                            lock (_cacheLock) {
+                                                if (!string.Equals(_cachedProxiesJson, latestProxies, StringComparison.Ordinal)) {
+                                                    _cachedProxiesJson = latestProxies;
+                                                    _preloadVersion++;
+                                                    RebuildSnapshotLocked();
+                                                }
+                                            }
                                         }
                                     } catch {}
                                 }
@@ -447,27 +511,38 @@ public class CoreApiHelper {
                         ProvidersFetchCompleted = true;
                         try {
                             string finalProxies = CoreApiHelper.HttpGet(cleanBase + "/proxies", 3000, "");
-                            if (!string.IsNullOrEmpty(finalProxies) && HasRealProxies(finalProxies) && !string.Equals(CachedProxiesJson, finalProxies, StringComparison.Ordinal)) {
-                                CachedProxiesJson = finalProxies;
-                                BumpVersion();
+                            if (!string.IsNullOrEmpty(finalProxies) && HasRealProxies(finalProxies)) {
+                                lock (_cacheLock) {
+                                    if (!string.Equals(_cachedProxiesJson, finalProxies, StringComparison.Ordinal)) {
+                                        _cachedProxiesJson = finalProxies;
+                                        _preloadVersion++;
+                                        RebuildSnapshotLocked();
+                                    }
+                                }
                             }
                         } catch {}
-                        _preloadingProviders = 0;
+                        Interlocked.Exchange(ref _preloadingProviders, 0);
                     }
                 });
             }
         }
         public static void ResetProvidersCache() {
-            CachedProvidersJson = null;
-            ProvidersFetchCompleted = false;
-            BumpVersion();
+            lock (_cacheLock) {
+                _cachedProvidersJson = null;
+                _providersFetchCompleted = false;
+                _preloadVersion++;
+                RebuildSnapshotLocked();
+            }
         }
         public static void ResetAllCache() {
-            CachedProxiesJson = null;
-            CachedProvidersJson = null;
-            CachedProvidersCount = 0;
-            ProvidersFetchCompleted = false;
-            BumpVersion();
+            lock (_cacheLock) {
+                _cachedProxiesJson = null;
+                _cachedProvidersJson = null;
+                _cachedProvidersCount = 0;
+                _providersFetchCompleted = false;
+                _preloadVersion++;
+                RebuildSnapshotLocked();
+            }
         }
     }
 }

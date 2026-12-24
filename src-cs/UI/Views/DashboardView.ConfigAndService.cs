@@ -143,24 +143,31 @@ namespace dekisugiwin.UI.Views
             try
             {
                 string settingsPath = ConfigManager.SettingsPath;
-                if (!File.Exists(settingsPath)) return;
-
-                var fi = new FileInfo(settingsPath);
-                if (!forceOverwrite &&
-                    fi.LastWriteTimeUtc == _lastSettingsXmlWriteUtc &&
-                    fi.Length == _lastSettingsXmlLength)
+                string xmlContent = null;
+                DateTime writeUtc = DateTime.MinValue;
+                long fileLen = 0;
+                lock (CoreLifecycleEngine.SettingsXmlLock)
                 {
-                    return;
-                }
+                    if (!File.Exists(settingsPath)) return;
 
-                string xmlContent = ReadFileSharedUtf8(settingsPath);
+                    var fi = new FileInfo(settingsPath);
+                    if (!forceOverwrite &&
+                        fi.LastWriteTimeUtc == _lastSettingsXmlWriteUtc &&
+                        fi.Length == _lastSettingsXmlLength)
+                    {
+                        return;
+                    }
+
+                    writeUtc = fi.LastWriteTimeUtc;
+                    fileLen = fi.Length;
+                    xmlContent = ReadFileSharedUtf8(settingsPath);
+                }
                 if (string.IsNullOrWhiteSpace(xmlContent)) return;
 
-                var doc = new XmlDocument();
-                doc.XmlResolver = null;
+                var doc = CoreLifecycleEngine.CreateSafeXmlDocument();
                 doc.LoadXml(xmlContent);
-                _lastSettingsXmlWriteUtc = fi.LastWriteTimeUtc;
-                _lastSettingsXmlLength = fi.Length;
+                _lastSettingsXmlWriteUtc = writeUtc;
+                _lastSettingsXmlLength = fileLen;
 
                 XmlNode node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("NativeUrl") : null;
                 string natUrl = (node != null) ? (node.InnerText ?? "").Trim() : "";

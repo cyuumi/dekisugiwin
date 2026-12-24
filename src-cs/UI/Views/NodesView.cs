@@ -261,26 +261,27 @@ namespace dekisugiwin.UI.Views
             int port = CoreLifecycleEngine.GetConfiguredControllerPort();
             _baseUrl = "http://127.0.0.1:" + (port > 0 ? port : 9090);
 
-            if (!string.IsNullOrEmpty(ProxyPreloadHelper.CachedProxiesJson))
+            ProxyPreloadHelper.PreloadSnapshot snap = ProxyPreloadHelper.GetSnapshot();
+            if (!string.IsNullOrEmpty(snap.ProxiesJson))
             {
                 if (_groupsRendered && PnlSubGroups != null && PnlSubGroups.Controls.Count > 0)
                 {
-                    SyncProxyGroupsCardDelays(ProxyPreloadHelper.CachedProxiesJson);
+                    SyncProxyGroupsCardDelays(snap.ProxiesJson);
                 }
                 else if (this.Visible)
                 {
-                    RenderProxies(ProxyPreloadHelper.CachedProxiesJson);
+                    RenderProxies(snap.ProxiesJson);
                 }
             }
-            if (!isNative && !string.IsNullOrEmpty(ProxyPreloadHelper.CachedProvidersJson))
+            if (!isNative && !string.IsNullOrEmpty(snap.ProvidersJson))
             {
                 if (_providersRendered && PnlSubProviders != null && PnlSubProviders.Controls.Count > 0)
                 {
-                    SyncProxyProvidersCards(ProxyPreloadHelper.CachedProvidersJson);
+                    SyncProxyProvidersCards(snap.ProvidersJson);
                 }
                 else if (this.Visible)
                 {
-                    RenderProviders(ProxyPreloadHelper.CachedProvidersJson);
+                    RenderProviders(snap.ProvidersJson);
                 }
             }
         }
@@ -443,13 +444,14 @@ namespace dekisugiwin.UI.Views
             _baseUrl = "http://127.0.0.1:" + portStr;
 
             // 先秒展缓存（避免已渲染状态下反复清空控件引起闪烁或滚动位置跳动）
-            if (!_groupsRendered && !string.IsNullOrEmpty(ProxyPreloadHelper.CachedProxiesJson))
+            ProxyPreloadHelper.PreloadSnapshot initSnap = ProxyPreloadHelper.GetSnapshot();
+            if (!_groupsRendered && !string.IsNullOrEmpty(initSnap.ProxiesJson))
             {
-                RenderProxies(ProxyPreloadHelper.CachedProxiesJson);
+                RenderProxies(initSnap.ProxiesJson);
             }
-            if (!isNative && !_providersRendered && !string.IsNullOrEmpty(ProxyPreloadHelper.CachedProvidersJson))
+            if (!isNative && !_providersRendered && !string.IsNullOrEmpty(initSnap.ProvidersJson))
             {
-                RenderProviders(ProxyPreloadHelper.CachedProvidersJson);
+                RenderProviders(initSnap.ProvidersJson);
             }
 
             ThreadPool.QueueUserWorkItem(_ =>

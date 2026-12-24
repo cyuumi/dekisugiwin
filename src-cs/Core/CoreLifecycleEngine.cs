@@ -293,7 +293,7 @@ namespace dekisugiwin.Core
             try {
                 EnsureSettingsXml();
                 if (File.Exists(SettingsPath)) {
-                    var doc = new XmlDocument();
+                    var doc = CreateSafeXmlDocument();
                     doc.Load(SettingsPath);
                     var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("RunMode") : null;
                     if (node != null && !string.IsNullOrEmpty(node.InnerText)) {
@@ -311,7 +311,7 @@ namespace dekisugiwin.Core
             try {
                 EnsureSettingsXml();
                 string val = (mode != null && mode.Trim().ToLowerInvariant() == "native") ? "native" : "custom";
-                var doc = new XmlDocument();
+                var doc = CreateSafeXmlDocument();
                 doc.Load(SettingsPath);
                 var root = doc.DocumentElement;
                 if (root != null) {
@@ -334,7 +334,7 @@ namespace dekisugiwin.Core
             try {
                 EnsureSettingsXml();
                 if (File.Exists(SettingsPath)) {
-                    var doc = new XmlDocument();
+                    var doc = CreateSafeXmlDocument();
                     doc.Load(SettingsPath);
                     var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("NativeUrl") : null;
                     if (node != null) return node.InnerText.Trim();
@@ -348,7 +348,7 @@ namespace dekisugiwin.Core
         lock (SettingsXmlLock) {
             try {
                 EnsureSettingsXml();
-                var doc = new XmlDocument();
+                var doc = CreateSafeXmlDocument();
                 doc.Load(SettingsPath);
                 var root = doc.DocumentElement;
                 if (root != null) {
@@ -851,7 +851,7 @@ namespace dekisugiwin.Core
             try {
                 EnsureSettingsXml();
                 if (File.Exists(SettingsPath)) {
-                    var doc = new XmlDocument();
+                    var doc = CreateSafeXmlDocument();
                     doc.Load(SettingsPath);
                     var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("OriginalUi") : null;
                     if (node != null && !string.IsNullOrEmpty(node.InnerText)) {
@@ -1007,7 +1007,7 @@ namespace dekisugiwin.Core
         lock (SettingsXmlLock) {
             try {
                 if (File.Exists(SettingsPath)) {
-                    var doc = new XmlDocument();
+                    var doc = CreateSafeXmlDocument();
                     doc.Load(SettingsPath);
                     var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("DisabledOverrides") : null;
                     if (node != null && !string.IsNullOrEmpty(node.InnerText)) {
@@ -1023,7 +1023,7 @@ namespace dekisugiwin.Core
         lock (SettingsXmlLock) {
             try {
                 EnsureSettingsXml();
-                var doc = new XmlDocument();
+                var doc = CreateSafeXmlDocument();
                 doc.Load(SettingsPath);
                 var root = doc.DocumentElement;
                 if (root != null) {
@@ -1854,8 +1854,7 @@ namespace dekisugiwin.Core
         lock (SettingsXmlLock) {
             try {
                 EnsureSettingsXml();
-                var doc = new XmlDocument();
-                doc.XmlResolver = null;
+                var doc = CreateSafeXmlDocument();
                 doc.Load(SettingsPath);
                 var root = doc.DocumentElement;
                 if (root == null) return;
@@ -1877,8 +1876,7 @@ namespace dekisugiwin.Core
         lock (SettingsXmlLock) {
             try {
                 if (!File.Exists(SettingsPath)) return false;
-                var doc = new XmlDocument();
-                doc.XmlResolver = null;
+                var doc = CreateSafeXmlDocument();
                 doc.Load(SettingsPath);
                 var root = doc.DocumentElement;
                 if (root == null) return false;
@@ -2238,6 +2236,9 @@ namespace dekisugiwin.Core
                     // Synchronous follow-up flush protects CLI -stop / app exit before process termination.
                     Thread.Sleep(250);
                     FlushDns();
+                } else {
+                    // Immediate synchronous flush for non-TUN stop / exit paths (millisecond cost).
+                    FlushDns();
                 }
                 bool capturedWasTun = wasTun;
                 ThreadPool.QueueUserWorkItem(_ => {
@@ -2270,15 +2271,25 @@ namespace dekisugiwin.Core
         return IsTunEnabledInConfigFile();
     }
 
-    private static string ResolveNetshPath() {
+    public static XmlDocument CreateSafeXmlDocument() {
+        var doc = new XmlDocument();
+        doc.XmlResolver = null;
+        return doc;
+    }
+
+    public static string ResolveSystemExePath(string relativeSystemPath) {
         try {
             string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
             if (!string.IsNullOrEmpty(sys)) {
-                string full = Path.Combine(sys, "netsh.exe");
+                string full = Path.Combine(sys, relativeSystemPath);
                 if (File.Exists(full)) return full;
             }
         } catch {}
-        return "netsh.exe";
+        return relativeSystemPath;
+    }
+
+    private static string ResolveNetshPath() {
+        return ResolveSystemExePath("netsh.exe");
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -2835,7 +2846,7 @@ namespace dekisugiwin.Core
                 lock (SettingsXmlLock) {
                     if (File.Exists(settingsPath)) {
                         try {
-                            var doc = new XmlDocument();
+                            var doc = CreateSafeXmlDocument();
                             doc.Load(settingsPath);
                             var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("TunConfig") : null;
                             if (node != null) tunBlock = node.InnerText;

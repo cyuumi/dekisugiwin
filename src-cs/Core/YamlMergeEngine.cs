@@ -1798,7 +1798,7 @@ namespace dekisugiwin.Core
                 }
             }
 
-            // 2. Dynamically insert or remove Chain-Relay group strictly based on needChainRelay
+            // 2. Dynamically insert, sync entries, or remove Chain-Relay group strictly based on needChainRelay
             if (!needChainRelay && hasChainRelay && chainRelayStart >= 0 && chainRelayEnd > chainRelayStart)
             {
                 int removeStart = chainRelayStart;
@@ -1810,6 +1810,79 @@ namespace dekisugiwin.Core
                 if (removeStart >= 0 && removeStart + removeCount <= lines.Count)
                 {
                     lines.RemoveRange(removeStart, removeCount);
+                }
+            }
+            else if (needChainRelay && hasChainRelay && chainRelayStart >= 0 && chainRelayEnd > chainRelayStart && directNodeNames != null && directNodeNames.Count > 0)
+            {
+                int crShift = (mainGroupStart >= 0 && chainRelayStart > mainGroupStart) ? insertedIntoMain : 0;
+                int crStart = chainRelayStart + crShift;
+                int crEnd = chainRelayEnd + crShift;
+                int crPxIdx = -1;
+                int crPxIndent = -1;
+                for (int i = crStart + 1; i < crEnd && i < lines.Count; i++)
+                {
+                    string raw = lines[i];
+                    if (IsBlankOrCommentLine(raw)) continue;
+                    int indent = CountLeadingSpaces(raw);
+                    string trimmed = raw.Substring(indent).Trim();
+                    if (indent > groupIndent && trimmed.StartsWith("proxies:", StringComparison.Ordinal))
+                    {
+                        crPxIdx = i;
+                        crPxIndent = indent;
+                        break;
+                    }
+                }
+                if (crPxIdx >= 0)
+                {
+                    int relayItemIndent = crPxIndent + 2;
+                    int relayDirectIdx = -1;
+                    int relayListEnd = crPxIdx + 1;
+                    var existingRelay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    for (int i = crPxIdx + 1; i < crEnd && i < lines.Count; i++)
+                    {
+                        string raw = lines[i];
+                        if (IsBlankOrCommentLine(raw))
+                        {
+                            relayListEnd = i + 1;
+                            continue;
+                        }
+                        int indent = CountLeadingSpaces(raw);
+                        string trimmed = raw.Substring(indent).Trim();
+                        if (indent <= crPxIndent) break;
+                        if (trimmed.StartsWith("- ", StringComparison.Ordinal))
+                        {
+                            relayItemIndent = indent;
+                            string itemVal = trimmed.Substring(2).Trim().Trim('"', '\'');
+                            existingRelay.Add(itemVal);
+                            if (string.Equals(itemVal, "🌐 Direct", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(itemVal, "DIRECT", StringComparison.OrdinalIgnoreCase))
+                            {
+                                relayDirectIdx = i;
+                            }
+                            relayListEnd = i + 1;
+                        }
+                        else if (trimmed.StartsWith("#", StringComparison.Ordinal))
+                        {
+                            relayListEnd = i + 1;
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+
+                    int relayInsertAt = (relayDirectIdx >= 0) ? relayDirectIdx : relayListEnd;
+                    int insertedIntoRelay = 0;
+                    string relayPad = new string(' ', relayItemIndent);
+                    for (int i = 0; i < directNodeNames.Count; i++)
+                    {
+                        string dn = directNodeNames[i];
+                        if (string.IsNullOrWhiteSpace(dn) || existingRelay.Contains(dn)) continue;
+                        lines.Insert(relayInsertAt + insertedIntoRelay, relayPad + "- " + FormatSequenceItemName(dn));
+                        existingRelay.Add(dn);
+                        insertedIntoRelay++;
+                    }
                 }
             }
             else if (needChainRelay && !hasChainRelay)
@@ -1842,9 +1915,10 @@ namespace dekisugiwin.Core
                         }
                     }
                 }
-                if (relaySeen.Add("🌐 Direct"))
+                string fallbackDirect = visibleGroups.Contains("🌐 Direct") ? "🌐 Direct" : "DIRECT";
+                if (relaySeen.Add(fallbackDirect))
                 {
-                    relayProxies.Add("🌐 Direct");
+                    relayProxies.Add(fallbackDirect);
                 }
 
                 string gPad = new string(' ', groupIndent);

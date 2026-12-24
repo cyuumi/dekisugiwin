@@ -906,7 +906,9 @@ namespace dekisugiwin.UI.Dialogs
                     CreateParams cp = base.CreateParams;
                     if (_msftEditHandle == IntPtr.Zero)
                     {
-                        _msftEditHandle = LoadLibrary("msftedit.dll");
+                        string sysDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+                        string msftFull = !string.IsNullOrEmpty(sysDir) ? Path.Combine(sysDir, "msftedit.dll") : "";
+                        _msftEditHandle = LoadLibrary((!string.IsNullOrEmpty(msftFull) && File.Exists(msftFull)) ? msftFull : "msftedit.dll");
                     }
                     if (_msftEditHandle != IntPtr.Zero)
                     {

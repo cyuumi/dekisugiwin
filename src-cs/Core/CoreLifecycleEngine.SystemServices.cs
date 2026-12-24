@@ -29,7 +29,7 @@ namespace dekisugiwin.Core
     private static string ExtractCommandPathFromTaskXml(string xmlContent) {
         if (string.IsNullOrEmpty(xmlContent)) return null;
         try {
-            var doc = new XmlDocument();
+            var doc = CreateSafeXmlDocument();
             doc.LoadXml(xmlContent);
             var cmdNode = doc.SelectSingleNode("//*[local-name()='Command']");
             return cmdNode != null ? cmdNode.InnerText : null;
@@ -41,7 +41,7 @@ namespace dekisugiwin.Core
     private static bool? CheckTaskXmlEnabled(string xmlContent) {
         if (string.IsNullOrEmpty(xmlContent)) return null;
         try {
-            var doc = new XmlDocument();
+            var doc = CreateSafeXmlDocument();
             doc.LoadXml(xmlContent);
             var enNode = doc.SelectSingleNode("//*[local-name()='Settings']/*[local-name()='Enabled']") ??
                          doc.SelectSingleNode("//*[local-name()='Enabled']");
@@ -162,7 +162,7 @@ namespace dekisugiwin.Core
         lock (SettingsXmlLock) {
             try {
                 EnsureSettingsXml();
-                var doc = new XmlDocument();
+                var doc = CreateSafeXmlDocument();
                 doc.Load(SettingsPath);
                 var root = doc.DocumentElement;
                 if (root != null) {
@@ -227,7 +227,7 @@ namespace dekisugiwin.Core
                 if (!registered) {
                     try {
                         string trArg = "\\\"" + ExePath + "\\\" -Startup";
-                        var psi = new ProcessStartInfo("schtasks.exe", "/create /tn \"dekisugiAutoStart\" /tr \"" + trArg + "\" /sc onlogon /rl highest /f");
+                        var psi = new ProcessStartInfo(ResolveSystemExePath("schtasks.exe"), "/create /tn \"dekisugiAutoStart\" /tr \"" + trArg + "\" /sc onlogon /rl highest /f");
                         psi.WindowStyle = ProcessWindowStyle.Hidden;
                         psi.CreateNoWindow = true;
                         psi.UseShellExecute = false;
@@ -272,7 +272,7 @@ namespace dekisugiwin.Core
                 } catch {}
 
                 try {
-                    var psi = new ProcessStartInfo("schtasks.exe", "/delete /tn \"dekisugiAutoStart\" /f");
+                    var psi = new ProcessStartInfo(ResolveSystemExePath("schtasks.exe"), "/delete /tn \"dekisugiAutoStart\" /f");
                     psi.WindowStyle = ProcessWindowStyle.Hidden;
                     psi.CreateNoWindow = true;
                     psi.UseShellExecute = false;
@@ -310,7 +310,7 @@ namespace dekisugiwin.Core
             bool settingTrue = false;
             lock (SettingsXmlLock) {
                 if (File.Exists(SettingsPath)) {
-                    var doc = new XmlDocument();
+                    var doc = CreateSafeXmlDocument();
                     doc.Load(SettingsPath);
                     var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("UwpExempt") : null;
                     if (node != null) {
@@ -334,7 +334,7 @@ namespace dekisugiwin.Core
         lock (SettingsXmlLock) {
             try {
                 EnsureSettingsXml();
-                var doc = new XmlDocument();
+                var doc = CreateSafeXmlDocument();
                 doc.Load(SettingsPath);
                 var root = doc.DocumentElement;
                 if (root != null) {
@@ -352,28 +352,85 @@ namespace dekisugiwin.Core
         }
     }
 
-    private static bool RunCheckNetIsolation(string arguments, out string stdout, int timeoutMs = 3500) {
+    internal static bool RunSystemCommandCapture(
+        string exePath,
+        string arguments,
+        int timeoutMs,
+        out string stdout,
+        out string stderr,
+        out int exitCode)
+    {
         stdout = "";
+        stderr = "";
+        exitCode = -1;
         try {
-            var psi = new ProcessStartInfo("CheckNetIsolation.exe", arguments);
+            var psi = new ProcessStartInfo(exePath, arguments ?? "");
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
+
+            var outSb = new StringBuilder();
+            var errSb = new StringBuilder();
+            using (var outDone = new ManualResetEventSlim(false))
+            using (var errDone = new ManualResetEventSlim(false))
             using (var p = Process.Start(psi)) {
                 if (p == null) return false;
-                stdout = p.StandardOutput.ReadToEnd();
+                p.OutputDataReceived += (s, e) => {
+                    if (e.Data == null) {
+                        try { outDone.Set(); } catch {}
+                    } else {
+                        lock (outSb) { outSb.AppendLine(e.Data); }
+                    }
+                };
+                p.ErrorDataReceived += (s, e) => {
+                    if (e.Data == null) {
+                        try { errDone.Set(); } catch {}
+                    } else {
+                        lock (errSb) { errSb.AppendLine(e.Data); }
+                    }
+                };
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+
                 if (!p.WaitForExit(timeoutMs)) {
                     try { p.Kill(); } catch {}
-                    AppLogger.Error("RunCheckNetIsolation", "Timed out (" + timeoutMs + "ms): " + arguments);
+                    outDone.Wait(200);
+                    errDone.Wait(200);
+                    lock (outSb) { stdout = outSb.ToString(); }
+                    lock (errSb) { stderr = errSb.ToString(); }
                     return false;
                 }
-                return p.ExitCode == 0;
+                outDone.Wait(500);
+                errDone.Wait(500);
+                exitCode = p.ExitCode;
+                lock (outSb) { stdout = outSb.ToString(); }
+                lock (errSb) { stderr = errSb.ToString(); }
+                return true;
             }
         } catch (Exception ex) {
-            AppLogger.Error("RunCheckNetIsolation", ex);
+            stderr = ex.Message ?? "";
+            AppLogger.Error("RunSystemCommandCapture", ex);
             return false;
         }
+    }
+
+    private static bool RunCheckNetIsolation(string arguments, out string stdout, int timeoutMs = 3500) {
+        stdout = "";
+        string stderr;
+        int exitCode;
+        bool completed = RunSystemCommandCapture(
+            ResolveSystemExePath("CheckNetIsolation.exe"),
+            arguments,
+            timeoutMs,
+            out stdout,
+            out stderr,
+            out exitCode);
+        if (!completed) {
+            AppLogger.Error("RunCheckNetIsolation", "Timed out or failed (" + timeoutMs + "ms): " + arguments + (string.IsNullOrEmpty(stderr) ? "" : (" | " + stderr.Trim())));
+            return false;
+        }
+        return exitCode == 0;
     }
 
     private static void GetUwpExemptSnapshot(
@@ -731,22 +788,27 @@ namespace dekisugiwin.Core
                     } catch {}
 
                     if (packages.Count == 0) {
-                        try {
-                            var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"Get-AppxPackage | Select-Object -ExpandProperty PackageFamilyName -Unique\"");
-                            psi.RedirectStandardOutput = true;
-                            psi.UseShellExecute = false;
-                            psi.CreateNoWindow = true;
-                            using (var p = Process.Start(psi)) {
-                                string line;
-                                while ((line = p.StandardOutput.ReadLine()) != null) {
-                                    string s = line.Trim();
-                                    if (!string.IsNullOrEmpty(s) && pkgSet.Add(s)) {
-                                        packages.Add(s);
-                                    }
+                        string psOut, psErr;
+                        int psExit;
+                        bool psOk = RunSystemCommandCapture(
+                            ResolveSystemExePath(@"WindowsPowerShell\v1.0\powershell.exe"),
+                            "-NoProfile -Command \"Get-AppxPackage | Select-Object -ExpandProperty PackageFamilyName -Unique\"",
+                            4000,
+                            out psOut,
+                            out psErr,
+                            out psExit);
+                        if (!psOk) {
+                            AppLogger.Error("UwpFallbackPackages", "PowerShell fallback timed out or failed" + (string.IsNullOrEmpty(psErr) ? "" : (": " + psErr.Trim())));
+                        }
+                        if (!string.IsNullOrEmpty(psOut)) {
+                            string[] psLines = psOut.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                            for (int i = 0; i < psLines.Length; i++) {
+                                string s = psLines[i].Trim();
+                                if (!string.IsNullOrEmpty(s) && pkgSet.Add(s)) {
+                                    packages.Add(s);
                                 }
-                                p.WaitForExit(4000);
                             }
-                        } catch {}
+                        }
                     }
 
                     int total = packages.Count;
@@ -818,6 +880,32 @@ namespace dekisugiwin.Core
                     setProgress(100, "配置完成！/ UWP Exemption Applied", "已记录 " + finalPfns.Count + " 项豁免（本次新增 " + newlyAddedCount + " 项）/ Recorded " + finalPfns.Count + " exemptions.");
                     SetUwpExemptSetting(true);
                 });
+        } catch {}
+    }
+
+    public static void HandleRestartWaitArg(string[] args) {
+        if (args == null || args.Length == 0) return;
+        int parentPid = 0;
+        for (int i = 0; i < args.Length - 1; i++) {
+            if (string.Equals(args[i], "-RestartWait", StringComparison.OrdinalIgnoreCase)) {
+                int.TryParse(args[i + 1], out parentPid);
+                break;
+            }
+        }
+        if (parentPid <= 0 || parentPid == Process.GetCurrentProcess().Id) return;
+        try {
+            using (Process parent = Process.GetProcessById(parentPid)) {
+                if (!parent.HasExited) {
+                    parent.WaitForExit(8000);
+                }
+            }
+        } catch {}
+        Thread.Sleep(150);
+        try {
+            string oldFile = Path.Combine(BaseDir, "dekisugiwin.exe.old");
+            if (File.Exists(oldFile)) File.Delete(oldFile);
+            string curExeOld = Path.Combine(BaseDir, Path.GetFileName(ExePath) + ".old");
+            if (File.Exists(curExeOld)) File.Delete(curExeOld);
         } catch {}
     }
 
