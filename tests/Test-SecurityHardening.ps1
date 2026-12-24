@@ -280,17 +280,17 @@ proxies:
 "@
     $rt3 = $mAssemble.Invoke($null, @($baseSameIndent, "", "", "", "", "", $nodesSameIndent))
     $mpBlock3 = ""
-    if ($rt3 -match '(?ms)(-\s*name:\s*Main Proxy.*?)(?=^\s*-\s*name:|\z)') { $mpBlock3 = $matches[1] }
+    if ($rt3 -match '(?ms)(-\s*name:\s*Main Proxy.*?)(?=^\s*-\s*name:|\z)') { $mpBlock3 = $matches[1].Replace("`r`n", "`n") }
     $crBlock3 = ""
-    if ($rt3 -match '(?ms)(-\s*name:\s*Chain-Relay.*?)(?=^\s*-\s*name:|\z)') { $crBlock3 = $matches[1] }
+    if ($rt3 -match '(?ms)(-\s*name:\s*Chain-Relay.*?)(?=^\s*-\s*name:|\z)') { $crBlock3 = $matches[1].Replace("`r`n", "`n") }
     $crEntry1Count = ([regex]::Matches($crBlock3, 'Entry-New')).Count
     $crEntry2Count = ([regex]::Matches($crBlock3, 'Entry-Two')).Count
-    $sameIndentOk = ($mpBlock3 -match '(?m)^    - Exit-1$' -and
-                     $mpBlock3 -match '(?m)^    - Entry-Two$' -and
+    $sameIndentOk = ($mpBlock3 -match '(?m)^    - Exit-1\r?$' -and
+                     $mpBlock3 -match '(?m)^    - Entry-Two\r?$' -and
                      $mpBlock3.IndexOf('Entry-Two') -lt $mpBlock3.IndexOf('Direct') -and
                      $crEntry1Count -eq 1 -and
                      $crEntry2Count -eq 1 -and
-                     $crBlock3 -match '(?m)^    - Entry-Two$' -and
+                     $crBlock3 -match '(?m)^    - Entry-Two\r?$' -and
                      $crBlock3.IndexOf('Entry-Two') -lt $crBlock3.IndexOf('Direct'))
     Assert-True "P1-2c: same-indent YAML proxies list deduplicates and inserts with same indent before Direct" $sameIndentOk "mp=$mpBlock3`ncr=$crBlock3"
 
