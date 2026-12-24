@@ -27,7 +27,7 @@
 
 - **Native Windows C# Architecture**: Built directly on WinForms, custom **GDI+ vector graphics**, and Win32 P/Invoke APIs under [`src-cs/`](src-cs/)—compiling directly via Windows built-in `csc.exe` (zero Visual Studio or NuGet dependencies) into a **KB-level single executable**.
 - **Minimal Memory Footprint**: Uses the built-in Windows `.NET Framework 4.x` runtime cleanly, keeping active GUI memory down to a few tens of megabytes (and single-digit MB after startup trim or when minimized to tray).
-- **Resilient Lifecycle & Network Recovery**: Direct Win32 `CreateProcessW` core hosting, graceful `PATCH`/`PUT` TUN teardown, two-stage delayed `DnsFlushResolverCache`, pre-start IPv4 forwarding conflict check (including dedicated tweaks for **OPPO Connect / O+Connect** virtual adapter conflicts), and atomic system proxy registry restoration.
+- **Resilient Lifecycle & Network Recovery**: Direct Win32 `CreateProcessW` core hosting, path-scoped termination, graceful `PATCH`/`PUT` TUN teardown, synchronous + two-stage delayed `DnsFlushResolverCache`, pre-start IPv4 forwarding conflict check (including dedicated tweaks for **OPPO Connect / O+Connect** virtual adapter conflicts), and lossless restoration of existing external enterprise system proxies.
 - **Ready-to-Use Mainland China Routing**: Ships with anti-leak DNS policies, protocol sniffing, multi-subscription aggregation, and binary `.mrs` rulesets under [`config/`](config/) **specifically tuned for Mainland China network environments** (not tuned for local network environments outside Mainland China).
 - **Non-Destructive Modular Overrides & Custom Nodes**: Keeps base configs clean by isolating port/controller tweaks, `DNS` / `Sniffer` / `Hosts` / `Rules` overrides, and custom single/chain-relay nodes inside `config/overrides/*.yaml`, assembled dynamically into `config/runtime.yaml` with a built-in syntax-highlighted YAML/URI editor and `clash-amd64 -t` pre-validation.
 
@@ -43,7 +43,7 @@
   - **Atomic System Proxy Restoration**: Automatically restores `WinInet` registry proxy entries on exit, stop, logoff, or system shutdown.
 
 - **🎨 Native GDI+ Node Selector + Zashboard Dual-Engine**
-  - **Vector GDI+ UI**: Crisp typography and GDI+ geometric icons rendered cleanly across `100% ~ 200%` display scaling.
+  - **Vector GDI+ UI**: Crisp typography and GDI+ geometric icons rendered via **Windows GDI Scaling**—avoiding multi-monitor mixed-DPI layout shifts across `100% ~ 200%` scaling—paired with **29 offline vector country flags** and a classic meridian globe unified across node cards, dialogs, and the YAML editor.
   - **Two-Column Native Node Panel**: View, search, batch-test latency, and switch **Proxy Groups** & **Proxy Providers** directly inside the client with collapsible groups, latency bars, region badges, hover tooltips (`NodeBubbleToolTip`), and automatic UI sync on node renames or group updates.
   - **Integrated Zashboard WebUI**: One click opens the bundled **zashboard** console (`http://127.0.0.1:9090/ui/`) for deep connection, traffic, and rule inspection.
 
@@ -64,14 +64,14 @@
   - **One-Click Network Repair**: Flushes DNS, closes stale connections, and recalibrates the Windows system proxy when LAN/device sharing or mode switching encounters residual issues.
 
 - **🔗 Custom Single Nodes & Chain Relay**
-  - **Multi-Protocol Quick Import**: Paste 12 URI schemes (`ss://` incl. SS-2022, `ssr://`, `vmess://`, `vless://` incl. Reality, `trojan://`, `hysteria2://`/`hy2://`, `hysteria://`, `tuic://`, `anytls://`, `socks5://`, `http://`/`https://`, `wireguard://`/`wg://`), residential proxy shorthand (`ip:port:user:pass` / `user:pass@ip:port`), or copy-resilient Clash YAML snippets (auto-dedent, fence/tab cleanup, type alias normalization, and double-quoted scientific `short-id`).
-  - **4-Column Card Manager**: Compact card grid with per-node **`Chain Relay`** (`dialer-proxy: Chain-Relay`) and **`UDP ON/OFF`** toggles, single-node highlighted YAML editor, live count badge on the dashboard button, and real **`clash-amd64 -t`** staging validation.
-  - **Dynamic `Chain-Relay` Group & Loop Prevention**: Automatically injects custom nodes into `proxies:`, `&proxy_groups`, and `Main Proxy`, and dynamically generates the `Chain-Relay` group populated with visible subscription groups and direct custom nodes—while excluding relay-chained nodes to prevent routing loops.
+  - **Multi-Protocol Quick Import**: Paste 12 URI schemes (`ss://` incl. SS-2022, `ssr://`, `vmess://`, `vless://` incl. Reality, `trojan://`, `hysteria2://`/`hy2://`, `hysteria://`, `tuic://`, `anytls://`, `socks5://`, `http://`/`https://`, `wireguard://`/`wg://`), residential proxy shorthand (`ip:port:user:pass` / `user:pass@ip:port`), or copy-resilient Clash YAML snippets (auto-dedent, fence/tab cleanup, type alias normalization, and double-quoted scientific `short-id`), plus a 3-segment default role selector and bilingual placeholder hint.
+  - **4-Column Card Manager & 3-State Role**: Compact card grid featuring a top-right **Enable/Disable** toggle (preserves order while disabled), **`UDP ON/OFF`** switch, mutually exclusive **3-state role pill (`Direct` / `Entry` / `Exit`)**, single-node highlighted YAML editor with a **`6×5` offline flag/globe picker** (29 vector flags + globe), live count badge on the dashboard button, and real **`clash-amd64 -t`** staging validation.
+  - **Strict `Chain-Relay` Lifecycle & Loop Prevention**: Automatically injects enabled custom nodes into `proxies:`, `&proxy_groups`, and `Main Proxy` while stripping internal metadata keys. `Chain-Relay` is created strictly when at least one `Exit` node is enabled (or referenced by base config), includes only enabled `Entry` nodes plus visible subscription groups (excluding `Direct` and `Exit` to prevent loops), appends incrementally into existing `Chain-Relay` groups (supporting same-indent YAML lists), and falls back to `DIRECT` if `🌐 Direct` is absent.
 
-- **🛠️ Windows Toolkit & Integrity-Verified Self-Updates**
-  - **UWP Loopback Exemption Manager**: Scans and enables Windows Store / UWP app loopback exemptions in batch while recording only entries added by dekisugiwin (`config\uwp_added.txt`). When disabled or reset, only those tracked additions are revoked—for example, if you previously exempted Microsoft Store or another tool manually via system utilities or another proxy app, it stays exempted.
+- **🛠️ Windows Toolkit & Security Hardening**
+  - **UWP Loopback Exemption Manager**: Scans and enables Windows Store / UWP app loopback exemptions in batch via deadlock-free async command capture while recording only entries added by dekisugiwin (`config\uwp_added.txt`). When disabled or reset, only those tracked additions are revoked—for example, if you previously exempted Microsoft Store or another tool manually via system utilities or another proxy app, it stays exempted.
   - **UAC-Silent Boot Auto-Start**: Registered cleanly via Windows Task Scheduler (`-Startup`), plus single-instance Mutex foreground wake-up.
-  - **Strict TLS 1.2/1.3 & SHA-256 Updates**: Enforces standard OS TLS validation; GitHub Releases in-app updater validates artifact **SHA-256** checksums, matches CPU AVX2 compatibility automatically, and migrates `settings.xml`, `original.yaml`, subscriptions, and TUN state.
+  - **Fail-Closed Security & Integrity-Verified Self-Updates**: Enforces strict TLS 1.2/1.3 validation, **fail-closed SHA-256** verification with `.old` rollback, shell-free **`-RestartWait <pid>`** restart (no `cmd.exe /c`), **`System32` absolute path** execution/loading for elevated tools and `msftedit.dll`, path-traversal & core-config/overrides protection on SChannel provider downloads, locked `settings.xml` access, safe `XmlResolver = null` XML parsing, CPU AVX2 compatibility matching, and lossless migration of `settings.xml`, `original.yaml`, `overrides/`, subscriptions, and TUN state.
 
 ---
 
@@ -100,7 +100,7 @@
 
 - **C# 原生构建**：源码完全位于 [`src-cs/`](src-cs/)，直接基于 Windows WinForms、**自定义 GDI+ 矢量渲染**与 Win32 P/Invoke API 实现，通过系统自带 `csc.exe` 即可编译为 **KB 级别单文件**，无需 Visual Studio 或任何第三方运行库。
 - **低内存与快速冷启**：直接依托系统内置 `.NET Framework 4.x`，完整窗口状态下常态内存仅约数十 MB（启动整理及最小化驻留托盘后可低至几 MB），启动即连。
-- **稳定的生命周期与网络自愈**：底层 Win32 `CreateProcessW` 托管内核、退出或切模式前优雅关闭 TUN 网卡并配合两阶段延时 DNS 刷新、启动前 IPv4 Forwarding 回环冲突检测（针对 **OPPO 互联 / O+Connect** 跨屏虚拟网卡专项调优），以及系统代理原子还原，有效避免断网残留。
+- **稳定的生命周期与网络自愈**：底层 Win32 `CreateProcessW` 托管并按路径精确启停内核、退出或切模式前优雅关闭 TUN 网卡并配合同步 + 两阶段延时 DNS 刷新、启动前 IPv4 Forwarding 回环冲突检测（针对 **OPPO 互联 / O+Connect** 跨屏虚拟网卡专项调优），以及外部企业系统代理的无损备份与原子还原，有效避免断网残留。
 - **面向中国大陆场景的精调分流体系**：仓库 [`config/`](config/) 目录内置长期主要面向**中国大陆网络环境**打磨的防泄露 DNS、Fake-IP、协议嗅探、`gvisor` TUN 与 `.mrs` 二进制分流配置，填入订阅即可直接使用（注：未针对其他国家/地区本地网络环境进行专项打磨）。
 - **无损模块化覆写与自定义节点管理**：端口/控制器、`DNS` / `Sniffer` / `Hosts` / `Rules` 覆写及自定义/链式代理节点独立保存在 `config/overrides/*.yaml` 中，运行时动态组装至 `config/runtime.yaml`，配备内置语法高亮 YAML/URI 编辑器与 `clash-amd64 -t` 预检，不污染基础配置。
 
@@ -116,7 +116,7 @@
   - **系统代理原子级还原**：正常退出、托盘停止、系统注销或关机时自动复原 Windows 注册表代理设置。
 
 - **🎨 原生 GDI+ 双列节点面板 + Zashboard 双擎**
-  - **莫兰迪矢量绘制**：全界面按钮、开关、图标均由 GDI+ 几何矢量实时绘制，在 `100% ~ 200%` 任意缩放倍率下保持清晰锐利。
+  - **莫兰迪矢量绘制**：全界面按钮、开关、图标均由 GDI+ 几何矢量实时绘制，采用 **Windows GDI Scaling 托管缩放**避开多屏异缩放布局错位（在 `100% ~ 200%` 下保持稳定排版），并统一内置 **29 国 100% 离线矢量圆旗**与经典蓝白地球徽章（覆盖节点卡片、自定义卡片与 YAML 编辑器）。
   - **双列独立折叠与原生操作**：无需跳转浏览器即可直接在面板内查看与切换**代理组**与**代理集合**，支持分组独立折叠/滚动、延迟测速进度条与色彩分级、地区徽标、超长节点名防遮挡悬浮气泡（`NodeBubbleToolTip`），以及策略组改名/结构变动时的自动同步重绘。
   - **无缝联动 Zashboard WebUI**：需要深度查看连接详情、实时流量或规则命中情况时，点击左侧 WebUI 一键直达内置 **zashboard** 控制台。
 
@@ -137,14 +137,14 @@
   - **一键网络与连接修复**：遇到局域网/手机互联异常、切模式卡顿或代理残留时，一键刷新 DNS、断开旧连接并校准系统代理。
 
 - **🔗 自定义单节点与链式代理**
-  - **全协议快速导入**：支持 12 种分享链接（`ss://` 含 SS-2022、`ssr://`、`vmess://`、`vless://` 含 Reality、`trojan://`、`hysteria2://`/`hy2://`、`hysteria://`、`tuic://`、`anytls://`、`socks5://`、`http://`/`https://`、`wireguard://`/`wg://`）、家宽简写格式（`ip:port:user:pass` / `user:pass@ip:port`）及防呆 Clash YAML 导入（自动对齐拖选公共缩进、剥离 Markdown 围栏/Tab、标准化协议别名并自动为科学计数法 `short-id` 补双引号）。
-  - **四列紧凑卡片管理**：内置 `链式 Relay`（`dialer-proxy: Chain-Relay`）与 `UDP ON/OFF` 独立开关、单节点高亮 YAML 编辑弹窗、面板按钮实时数量角标及 **`clash-amd64 -t`** 暂存预检。
-  - **动态 `Chain-Relay` 分组与防成环**：自动将自定义节点注入 `proxies:`、`&proxy_groups` 与 `Main Proxy`；存在链式节点时自动生成 `Chain-Relay` 分组并纳入可见订阅分组与直连自定义节点，同时严格排除已走链式的节点以杜绝成环。
+  - **全协议快速导入**：支持 12 种分享链接（`ss://` 含 SS-2022、`ssr://`、`vmess://`、`vless://` 含 Reality、`trojan://`、`hysteria2://`/`hy2://`、`hysteria://`、`tuic://`、`anytls://`、`socks5://`、`http://`/`https://`、`wireguard://`/`wg://`）、家宽简写格式（`ip:port:user:pass` / `user:pass@ip:port`）及防呆 Clash YAML 导入（自动对齐拖选公共缩进、剥离 Markdown 围栏/Tab、标准化协议别名并自动为科学计数法 `short-id` 补双引号），配套导入栏三段式默认角色选择器与双语空白占位提示。
+  - **四列紧凑卡片与三态角色**：卡片右上角内置**启停开关**（停用保留排序并置淡），底部配备 **`UDP ON/OFF`**、物理互斥的**三态角色胶囊（`直连 Direct` / `前置 Entry` / `落地 Exit`）**与单节点高亮 YAML 编辑弹窗（底部含 `6×5` 离线旗帜/地球选择器，29 国圆旗 + 地球），面板按钮实时显示数量角标，保存前执行 **`clash-amd64 -t`** 暂存预检。
+  - **严格 `Chain-Relay` 生命周期与防成环**：自动将已启用自定义节点注入 `proxies:`、`&proxy_groups` 与 `Main Proxy` 并剥离内部元数据键；仅在至少启用 1 个 `Exit` 节点（或基础配置引用）时动态生成 `Chain-Relay` 分组，仅纳入已启用的 `Entry` 节点与可见订阅分组（严格排除 `Direct` 与 `Exit` 防止成环）；支持向已有 `Chain-Relay` 组增量去重同步、兼容 `proxies:` 下同缩进 YAML 列表，无 `🌐 Direct` 时自动回退 `DIRECT`。
 
 - **🛠️ 系统工具箱与安全防线**
-  - **UWP 回环豁免追踪管理**：一键扫描并批量勾选 Windows 应用商店 / UWP 应用豁免，同时仅将由 dekisugiwin 本次新加入的条目记录在本地追踪文件（`config\uwp_added.txt`）中；关闭或重置时只撤销这些记录项，不影响用户原本的设置——例如你此前通过其他代理工具或系统命令行单独放行过的 Microsoft Store 或特定本地 UWP 应用，在关闭开关后仍会保持放行状态。
+  - **UWP 回环豁免追踪管理**：基于异步双流无死锁子进程捕获一键扫描并批量勾选 Windows 应用商店 / UWP 应用豁免，仅将由 dekisugiwin 本次新加入的条目记录在本地追踪文件（`config\uwp_added.txt`）中；关闭或重置时只撤销这些记录项，不影响用户原本的设置——例如你此前通过其他代理工具或系统命令行单独放行过的 Microsoft Store 或特定本地 UWP 应用，在关闭开关后仍会保持放行状态。
   - **任务计划程序静默开机自启**：通过 Windows Task Scheduler 注册 `-Startup` 高权限任务，开机后台静默常驻，无 UAC 弹窗打扰。
-  - **严格 TLS 验证 & SHA-256 无损自更新**：遵循系统级 TLS 1.2/1.3 严格证书验证；应用内更新从 GitHub Releases 拉取后**强制核验 SHA-256 完整性**，依据 CPU AVX2 与当前内核自动匹配标准/兼容通道，更新期间自动保留并热迁移订阅链接、TUN 开关及个人配置文件（`settings.xml`、`original.yaml`）。
+  - **Fail-Closed 安全加固 & SHA-256 无损自更新**：遵循系统级 TLS 1.2/1.3 严格证书验证；应用内更新采用 **Fail-Closed SHA-256** 强校验（失败回滚 `.old`）、去除 `cmd.exe /c` 的原生 **`-RestartWait <pid>`** 重启；提权工具与 `msftedit.dll` 统一走 `System32` 绝对路径；订阅回退下载防目录穿越并保护核心配置文件及 `overrides/` 目录；`settings.xml` 读写全量加锁、XML 解析禁用外部实体（`XmlResolver = null`）；自动匹配 CPU AVX2 标准/兼容通道并无损迁移 `settings.xml`、`original.yaml`、`overrides/`、订阅与 TUN 状态。
 
 ---
 
