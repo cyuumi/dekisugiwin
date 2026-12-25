@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-25
+
+### Refactored / 架构重构
+- **核心生命周期引擎拆分（`CoreLifecycleEngine` partial files）**：将原先约 2,900 行的单一文件按职责拆分为 5 个高内聚分部文件——主控 [`CoreLifecycleEngine.cs`](src-cs/Core/CoreLifecycleEngine.cs)、进程托管 [`CoreLifecycleEngine.Process.cs`](src-cs/Core/CoreLifecycleEngine.Process.cs)、覆写组装 [`CoreLifecycleEngine.Overrides.cs`](src-cs/Core/CoreLifecycleEngine.Overrides.cs)、网络与代理 [`CoreLifecycleEngine.Network.cs`](src-cs/Core/CoreLifecycleEngine.Network.cs) 与系统服务 [`CoreLifecycleEngine.SystemServices.cs`](src-cs/Core/CoreLifecycleEngine.SystemServices.cs)。
+
+### Security & Stability / 安全与稳定性加固
+- **最小权限子进程句柄继承**：[`StartHiddenProcessWithLog`](src-cs/Core/CoreLifecycleEngine.Process.cs) 改用 `STARTUPINFOEX` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`，严格限制 `clash-amd64.exe` 仅继承日志句柄（不支持时自动优雅回退）。
+- **事务式系统代理恢复**：[`SetSystemProxy(false)` 与停核恢复](src-cs/Core/CoreLifecycleEngine.Network.cs) 改为先读取备份、确认注册表 / `Connections` 写入与 `RefreshWinInet` 全部成功后才清除 `settings.xml` 备份，消除写入失败窗口导致的原企业代理丢失风险。
+- **停核退出确认与重试**：新增 `TerminateProcessWithConfirm` / `TryStopCoreProcess`（1500ms 确认 + 1000ms 二次强杀），拒绝在子进程未确认退出时伪造已停止状态。
+
+### Testing & CI / 自动化测试与 CI
+- **仓库内置 163 项脱敏自动化测试套件**：新增 [`tests/`](tests/)（`Run-AllTests.ps1`、`Test-OverridesAndNodes.ps1`、`Test-SecurityHardening.ps1`），全部采用 RFC 5737 示例地址与合成占位凭据，覆盖 **163 项断言**（含 19 项真实 `clash -t` 校验、YAML 引号/块标量/锚点保留、句柄隔离、事务式代理恢复与停核确认）。
+- **GitHub Actions CI**：新增 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（最小 `contents: read` 权限），每次推送自动检查编码、UTF-8 BOM 与隐私防泄露，拉取经官方 SHA-256 核验的稳定版 Mihomo 内核运行全量测试。
+
+### UI & Visual / 界面优化
+- **自定义节点管理配色统一**：[`CustomNodesDialog`](src-cs/UI/Dialogs/CustomNodesDialog.cs) 中导入角色三段胶囊（`直连 Direct` / `前置 Entry` / `落地 Exit`）选中态统一为全站莫兰迪酒红渐变（`#8B3647 → #9B4052`），`+ 解析添加 / Add` 按钮改为莫兰迪绿底白字带阴影（与底部「保存并生效」一致）；卡片内保留三色圆点角色循环徽章，并同步更新 [`assets/screenshot_custom_nodes.png`](assets/screenshot_custom_nodes.png)。
+
 ## [1.0.0] - 2026-12-24
 
 ### Added / 新增

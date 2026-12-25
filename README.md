@@ -80,8 +80,8 @@
 
 #### Requirements & Packages
 - **Dual Packages (identical except for the bundled Mihomo kernel; selected by CPU instruction set, NOT OS version)**:
-  - **Standard (`dekisugiwin-v1.0.0.zip`)**: Bundles the `GOAMD64=v3` stable core for modern x64 CPUs supporting **AVX2** (works on Windows 10, Windows 11, and AVX2-capable Windows 7 setups).
-  - **Compatible (`dekisugiwin-v1.0.0-compatible.zip`)**: Bundles the `GOAMD64=v1` (no-AVX2) stable core specifically for x64 CPUs **without AVX2** (e.g., older processors, entry-level Celeron/Pentium CPUs, or VMs without AVX2 passthrough—whether running Windows 10, Windows 11, or other supported Windows releases).
+  - **Standard (`dekisugiwin-v1.0.1.zip`)**: Bundles the `GOAMD64=v3` stable core for modern x64 CPUs supporting **AVX2** (works on Windows 10, Windows 11, and AVX2-capable Windows 7 setups).
+  - **Compatible (`dekisugiwin-v1.0.1-compatible.zip`)**: Bundles the `GOAMD64=v1` (no-AVX2) stable core specifically for x64 CPUs **without AVX2** (e.g., older processors, entry-level Celeron/Pentium CPUs, or VMs without AVX2 passthrough—whether running Windows 10, Windows 11, or other supported Windows releases).
 - **Operating Systems**: Supports **Windows 10 / Windows 11 (64-bit)** using the built-in `.NET Framework 4.x` runtime, plus **Windows 7 SP1 (64-bit, Experimental, requires `.NET Framework 4.5.2+`)** where the UWP toggle is hidden automatically. Startup checks detect CPU/kernel AVX2 mismatches and prompt users to download the matching Compatible bundle when needed.
 - **Permissions**: Right-click `dekisugiwin.exe` and select **Run as administrator** (required for TUN virtual adapter and UWP loopback management).
 
@@ -152,8 +152,8 @@
 ### 🚀 快速使用
 
 #### 环境要求与双版本选择（两包仅内置 Mihomo 内核不同；按 CPU 指令集区分，与系统版本无关）
-- **标准包（`dekisugiwin-v1.0.0.zip`）**：内置默认 `GOAMD64=v3` 稳定版内核，面向支持 **AVX2 指令集**的常规 64 位处理器（Win10 / Win11 及配备 AVX2 CPU 的 Win7 均可使用，推荐首选）。
-- **兼容包（`dekisugiwin-v1.0.0-compatible.zip`）**：内置 `GOAMD64=v1` 无 AVX2 依赖稳定版内核，专为**不支持 AVX2** 的 64 位处理器打造（如老旧 CPU、部分赛扬/奔腾主机或未直通 AVX2 的虚拟机——即使系统装的是 Windows 10 / Windows 11，只要 CPU 不支持 AVX2 也应选择此包）。
+- **标准包（`dekisugiwin-v1.0.1.zip`）**：内置默认 `GOAMD64=v3` 稳定版内核，面向支持 **AVX2 指令集**的常规 64 位处理器（Win10 / Win11 及配备 AVX2 CPU 的 Win7 均可使用，推荐首选）。
+- **兼容包（`dekisugiwin-v1.0.1-compatible.zip`）**：内置 `GOAMD64=v1` 无 AVX2 依赖稳定版内核，专为**不支持 AVX2** 的 64 位处理器打造（如老旧 CPU、部分赛扬/奔腾主机或未直通 AVX2 的虚拟机——即使系统装的是 Windows 10 / Windows 11，只要 CPU 不支持 AVX2 也应选择此包）。
 - **操作系统支持**：原生兼容 **Windows 10 / Windows 11（64 位）**（复用系统内置 `.NET Framework 4.x`，零额外运行库）；同时实验性支持 **Windows 7 SP1（64 位，需 `.NET Framework 4.5.2+`）**，Win7 下会自动隐藏不适用的 UWP 开关。启动时会实时检测 CPU 与当前内置内核是否匹配，并在不兼容时引导下载兼容版。
 - **运行权限**：建议右键点击 `dekisugiwin.exe` 选择 **以管理员身份运行**（TUN 虚拟网卡与 UWP 回环豁免需要管理员权限）。
 

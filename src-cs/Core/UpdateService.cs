@@ -34,7 +34,7 @@ namespace dekisugiwin.Core
 
     public static class UpdateService
     {
-        public const string CurrentVersion = "v1.0.0";
+        public const string CurrentVersion = "v1.0.1";
         private const string DefaultUpdateApiUrl = "https://api.github.com/repos/cyuumi/dekisugiwin/releases/latest";
         public const string ReleasesPageUrl = "https://github.com/cyuumi/dekisugiwin/releases/latest";
 

@@ -319,12 +319,6 @@ namespace dekisugiwin.UI.Dialogs
                 }
 
                 CustomNodeRole[] roles = new CustomNodeRole[] { CustomNodeRole.Direct, CustomNodeRole.RelayEntry, CustomNodeRole.RelayExit };
-                Color[] activeColors = new Color[]
-                {
-                    ColorTranslator.FromHtml("#5C636B"),
-                    ColorTranslator.FromHtml("#2B5B84"),
-                    ColorTranslator.FromHtml("#923D4D")
-                };
 
                 float segW = (this.Width - 4f) / 3f;
                 for (int i = 0; i < 3; i++)
@@ -336,11 +330,21 @@ namespace dekisugiwin.UI.Dialogs
 
                     if (isSel)
                     {
-                        Color fill = this.Enabled ? activeColors[i] : ColorTranslator.FromHtml("#B8BDC3");
-                        using (GraphicsPath sp = CreateRoundedRect(sr, 4.5f))
-                        using (SolidBrush sb = new SolidBrush(fill))
+                        if (this.Enabled && sr.Width > 0f && sr.Height > 0f)
                         {
-                            g.FillPath(sb, sp);
+                            using (GraphicsPath sp = CreateRoundedRect(sr, 4.5f))
+                            using (LinearGradientBrush sb = new LinearGradientBrush(sr, Theme.ColorSwitchTop, Theme.ColorSwitchBottom, LinearGradientMode.Vertical))
+                            {
+                                g.FillPath(sb, sp);
+                            }
+                        }
+                        else if (!this.Enabled)
+                        {
+                            using (GraphicsPath sp = CreateRoundedRect(sr, 4.5f))
+                            using (SolidBrush sb = new SolidBrush(ColorTranslator.FromHtml("#B8BDC3")))
+                            {
+                                g.FillPath(sb, sp);
+                            }
                         }
                     }
                     else if (isHov)
@@ -853,8 +857,8 @@ namespace dekisugiwin.UI.Dialogs
                     Anchor = AnchorStyles.Top | AnchorStyles.Right,
                     BorderRadius = 7,
                     ShadowOffset = 2f,
-                    NormalColor = Theme.ColorPrimary,
-                    HoverColor = Theme.ColorPrimaryHover,
+                    NormalColor = Theme.ColorStart,
+                    HoverColor = Theme.ColorStartHover,
                     ForeColor = Color.White,
                     Font = fontBtn
                 };
