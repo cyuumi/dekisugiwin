@@ -8,7 +8,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$ExePath,
     [Parameter(Mandatory = $true)][string]$Version,
-    [string]$MihomoTag = "",
+    [string]$MihomoTag = "v1.19.34",
     [string]$ZashboardTag = "",
     [string]$GeoTag = "latest",
     [string]$OutDir = "",
@@ -202,7 +202,7 @@ function Test-KernelDefaultYaml {
 
 function Sync-MihomoPair {
     param([string]$Tag)
-    if (-not $Tag) {
+    if (-not $Tag -or $Tag -eq "latest") {
         $Tag = Resolve-LatestReleaseTag -Repo "MetaCubeX/mihomo" -RequiredPattern '^v\d+\.\d+\.\d+$'
     } elseif ($Tag -notmatch '^v\d+\.\d+\.\d+$') {
         throw "Only stable Mihomo tags (vX.Y.Z) are permitted; got '$Tag'"

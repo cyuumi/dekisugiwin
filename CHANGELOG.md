@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-12-25
+
+### Changed & Fixed / 变更与修复
+- **锁定经杀软实测零误报的稳定内核（`Mihomo v1.19.34`）**：将 [`.github/workflows/release.yml`](.github/workflows/release.yml) 与 [`.github/scripts/Package-Release.ps1`](.github/scripts/Package-Release.ps1) 的默认内核版本固定为经火绒与 Windows Defender 实测零误报的 **`v1.19.34`**（规避上游 `v1.19.36` 触发火绒 `Trojan/CoinMiner.jb` 启发式误报删除问题）；后续除非确有新特性或安全需求，不再随面板发版自动更换内核（如需升级可显式传入 `mihomo_tag=latest` 或指定版本号）。
+- **补齐缺核杀软误报提示与 FAQ 说明**：[`CoreLifecycleEngine`](src-cs/Core/CoreLifecycleEngine.Process.cs) 启动核心与执行配置校验未找到 `bin\clash-amd64.exe` 时，明确提示可能被安全软件误报隔离并引导恢复信任；[`README.md`](README.md) 新增 **FAQ Q6**（杀软误报说明、原版内核官方 SHA-256 自证与白名单指引）并校准轻量面板更新包体积描述（~1.0 MB）。
+
 ## [1.0.2] - 2026-12-25
 
 ### Fixed / 严重问题修复

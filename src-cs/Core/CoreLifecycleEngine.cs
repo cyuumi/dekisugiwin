@@ -484,7 +484,7 @@ namespace dekisugiwin.Core
                 return false;
             }
             if (!File.Exists(ClashPath)) {
-                errorSummary = "未找到 clash-amd64.exe，无法执行配置校验。\nclash-amd64.exe not found.";
+                errorSummary = "未找到 clash-amd64.exe，无法执行配置校验（可能被安全软件误报隔离，请检查隔离区并恢复信任）。\nclash-amd64.exe not found (check antivirus quarantine).";
                 return false;
             }
             CoreCompatibilityResult compat = CheckCoreCpuCompatibility(false);

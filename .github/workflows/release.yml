@@ -6,11 +6,11 @@ on:
       version:
         description: 'Release tag to build & package (e.g. v1.0.0)'
         required: true
-        default: 'v1.0.2'
+        default: 'v1.0.3'
       mihomo_tag:
-        description: 'Optional stable Mihomo tag (leave empty for latest stable vX.Y.Z)'
+        description: 'Pinned stable Mihomo tag (default v1.19.34; set "latest" only when intentionally upgrading core)'
         required: false
-        default: ''
+        default: 'v1.19.34'
       zashboard_tag:
         description: 'Optional Zashboard release tag (leave empty for latest release)'
         required: false
@@ -143,7 +143,7 @@ jobs:
               "| --- | --- | --- |",
               "| ``dekisugiwin-$ver.zip`` | Standard (x64 AVX2 CPUs, Mihomo ``$($mf.MihomoTag)`` v3) | ``$($mf.StandardZipSha256)`` |",
               "| ``dekisugiwin-$ver-compatible.zip`` | Compatible (x64 non-AVX2 CPUs, Mihomo ``$($mf.MihomoTag)`` v1) | ``$($mf.CompatZipSha256)`` |",
-              "| ``dekisugiwin-${ver}_panel.zip`` | Panel-only Light Update (~0.6 MB, no kernel/geodata) | ``$($mf.PanelZipSha256)`` |",
+              "| ``dekisugiwin-${ver}_panel.zip`` | Panel-only Light Update (~1.0 MB, no kernel/geodata) | ``$($mf.PanelZipSha256)`` |",
               "| ``dekisugiwin.exe`` (Compiled from ``src-cs/``) | ``$ver`` | ``$($mf.ExeSha256)`` |",
               "| Upstream [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/$($mf.MihomoTag)) | ``$($mf.MihomoTag)`` | Standard ZIP: ``$($mf.MihomoStdZipSha256)``<br>Compatible ZIP: ``$($mf.MihomoCmpZipSha256)`` |",
               "| Upstream [Zashboard](https://github.com/Zephyruso/zashboard/releases/tag/$($mf.ZashboardTag)) | ``$($mf.ZashboardTag)`` | ``dist.zip``: ``$($mf.ZashboardZipSha256)`` |",

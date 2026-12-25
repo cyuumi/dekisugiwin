@@ -433,7 +433,9 @@ namespace dekisugiwin.Core
         errorMessage = "";
         try {
             if (!File.Exists(ClashPath)) {
-                errorMessage = "未找到核心执行文件：\r\n" + ClashPath + "\r\n\r\nclash-amd64.exe not found!";
+                errorMessage = "未找到核心执行文件：\r\n" + ClashPath +
+                "\r\n\r\n常见原因：可能被安全软件（如火绒 / Windows Defender）误报隔离或删除，请检查隔离区恢复并添加信任。" +
+                "\r\n\r\nclash-amd64.exe not found! (Often quarantined by antivirus such as Huorong / Windows Defender; check quarantine and restore/trust.)";
                 return false;
             }
             CoreCompatibilityResult compat = CheckCoreCpuCompatibility(false);

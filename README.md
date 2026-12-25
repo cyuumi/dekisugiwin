@@ -80,9 +80,9 @@
 
 #### Requirements & Packages
 - **Dual Packages (identical except for the bundled Mihomo kernel; selected by CPU instruction set, NOT OS version)**:
-  - **Standard (`dekisugiwin-v1.0.2.zip`)**: Bundles the `GOAMD64=v3` stable core for modern x64 CPUs supporting **AVX2** (works on Windows 10, Windows 11, and AVX2-capable Windows 7 setups).
-  - **Compatible (`dekisugiwin-v1.0.2-compatible.zip`)**: Bundles the `GOAMD64=v1` (no-AVX2) stable core specifically for x64 CPUs **without AVX2** (e.g., older processors, entry-level Celeron/Pentium CPUs, or VMs without AVX2 passthrough—whether running Windows 10, Windows 11, or other supported Windows releases).
-  - **Panel-only Light Update (`dekisugiwin-v1.0.2_panel.zip`)**: ~0.6 MB incremental bundle (panel binary, icon, `default.yaml`, `.mrs` rules, and licenses—no kernel/geodata/Zashboard) used automatically by in-app fast updates without stopping the proxy core.
+  - **Standard (`dekisugiwin-v1.0.3.zip`)**: Bundles the `GOAMD64=v3` stable core for modern x64 CPUs supporting **AVX2** (works on Windows 10, Windows 11, and AVX2-capable Windows 7 setups).
+  - **Compatible (`dekisugiwin-v1.0.3-compatible.zip`)**: Bundles the `GOAMD64=v1` (no-AVX2) stable core specifically for x64 CPUs **without AVX2** (e.g., older processors, entry-level Celeron/Pentium CPUs, or VMs without AVX2 passthrough—whether running Windows 10, Windows 11, or other supported Windows releases).
+  - **Panel-only Light Update (`dekisugiwin-v1.0.3_panel.zip`)**: ~1.0 MB incremental bundle (panel binary, icon, `default.yaml`, `.mrs` rules, and licenses—no kernel/geodata/Zashboard) used automatically by in-app fast updates without stopping the proxy core.
 - **Operating Systems**: Supports **Windows 10 / Windows 11 (64-bit)** using the built-in `.NET Framework 4.x` runtime, plus **Windows 7 SP1 (64-bit, Experimental, requires `.NET Framework 4.5.2+`)** where the UWP toggle is hidden automatically. Startup checks detect CPU/kernel AVX2 mismatches and prompt users to download the matching Compatible bundle when needed.
 - **Permissions**: Right-click `dekisugiwin.exe` and select **Run as administrator** (required for TUN virtual adapter and UWP loopback management).
 
@@ -153,9 +153,9 @@
 ### 🚀 快速使用
 
 #### 环境要求与双版本选择（两包仅内置 Mihomo 内核不同；按 CPU 指令集区分，与系统版本无关）
-- **标准包（`dekisugiwin-v1.0.2.zip`）**：内置默认 `GOAMD64=v3` 稳定版内核，面向支持 **AVX2 指令集**的常规 64 位处理器（Win10 / Win11 及配备 AVX2 CPU 的 Win7 均可使用，推荐首选）。
-- **兼容包（`dekisugiwin-v1.0.2-compatible.zip`）**：内置 `GOAMD64=v1` 无 AVX2 依赖稳定版内核，专为**不支持 AVX2** 的 64 位处理器打造（如老旧 CPU、部分赛扬/奔腾主机或未直通 AVX2 的虚拟机——即使系统装的是 Windows 10 / Windows 11，只要 CPU 不支持 AVX2 也应选择此包）。
-- **轻量面板增量包（`dekisugiwin-v1.0.2_panel.zip`）**：仅约 0.6 MB（主程序、图标、`default.yaml`、`.mrs` 规则集与许可文件，不含内核/GeoData/Zashboard），供应用内默认「仅更新面板」不断网秒更使用。
+- **标准包（`dekisugiwin-v1.0.3.zip`）**：内置默认 `GOAMD64=v3` 稳定版内核，面向支持 **AVX2 指令集**的常规 64 位处理器（Win10 / Win11 及配备 AVX2 CPU 的 Win7 均可使用，推荐首选）。
+- **兼容包（`dekisugiwin-v1.0.3-compatible.zip`）**：内置 `GOAMD64=v1` 无 AVX2 依赖稳定版内核，专为**不支持 AVX2** 的 64 位处理器打造（如老旧 CPU、部分赛扬/奔腾主机或未直通 AVX2 的虚拟机——即使系统装的是 Windows 10 / Windows 11，只要 CPU 不支持 AVX2 也应选择此包）。
+- **轻量面板增量包（`dekisugiwin-v1.0.3_panel.zip`）**：仅约 1.0 MB（主程序、图标、`default.yaml`、`.mrs` 规则集与许可文件，不含内核/GeoData/Zashboard），供应用内默认「仅更新面板」不断网秒更使用。
 - **操作系统支持**：原生兼容 **Windows 10 / Windows 11（64 位）**（复用系统内置 `.NET Framework 4.x`，零额外运行库）；同时实验性支持 **Windows 7 SP1（64 位，需 `.NET Framework 4.5.2+`）**，Win7 下会自动隐藏不适用的 UWP 开关。启动时会实时检测 CPU 与当前内置内核是否匹配，并在不兼容时引导下载兼容版。
 - **运行权限**：建议右键点击 `dekisugiwin.exe` 选择 **以管理员身份运行**（TUN 虚拟网卡与 UWP 回环豁免需要管理员权限）。
 
@@ -224,6 +224,16 @@ Normal exits restore Windows system proxy and DNS automatically. If a hard crash
 如果您仍需手动编辑 `config/config.yaml` 或 `config/original.yaml`，请尽量保留 `mixed-port`、`external-controller`、`external-ui` 与 `secret` 等控制接口字段的合法格式；若误改导致异常，可在对应界面点击 **重置 / Reset** 或在增强模式面板点击 **还原 / Restore** 恢复默认配置。
 
 We recommend managing ports, controller/`secret`, `DNS`/`Sniffer`/`Hosts`/`Rules` overrides, and custom/chain-relay nodes directly through the built-in **Advanced** and **Custom** views. Changes are isolated in `config/overrides/`, pre-validated with real `clash-amd64 -t` into `config/runtime.yaml`, and synced automatically with the panel. If you still edit `config/config.yaml` or `config/original.yaml` manually, keep fields such as `mixed-port`, `external-controller`, `external-ui`, and `secret` valid; if anything breaks, use **Reset** in the corresponding view or **Restore** in Enhanced Mode.
+</details>
+
+<details>
+<summary><b>Q6: 杀毒软件（如火绒 / Windows Defender）误报或删除了 `bin/clash-amd64.exe` 怎么办？ / What if antivirus (Huorong / Windows Defender) flags or deletes `bin/clash-amd64.exe`?</b></summary>
+
+1. **误报原因**：Go 语言编译的无签名静态代理内核（如原版 `MetaCubeX/mihomo`）在刚发布新版本时，容易被国内杀软启发式规则误判（如火绒误报 `Trojan/CoinMiner.jb`）。
+2. **发版策略已优化**：本仓库发版工作流已将默认内核**固定为经实测零误报的稳定版 `Mihomo v1.19.34`**（非必要不随面板版本自动追新更换内核），且日常小版本默认走 `_panel.zip`（~1.0 MB）仅更新面板、不触碰内核文件，大幅降低误报触发概率。
+3. **核验与恢复**：发行包内的 `bin/clash-amd64.exe` 由 GitHub Actions 直接从官方 `MetaCubeX/mihomo` Release 下载并核验 SHA-256，无任何修改。您可对照 Release 页与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 的官方 SHA-256 自证后，在安全软件隔离区中**恢复并添加信任**（可将 `bin\clash-amd64.exe` 或安装目录加入白名单）。
+
+Unsigned Go-compiled proxy kernels such as upstream `MetaCubeX/mihomo` can occasionally trigger heuristic false positives in antivirus tools (for example, Huorong flagging newly released `v1.19.36` as `Trojan/CoinMiner.jb`). To minimize this, releases now pin a verified false-positive-free core (`Mihomo v1.19.34`) instead of blindly chasing the newest upstream tag, and routine updates default to the `_panel.zip` bundle (~1.0 MB) without touching the kernel. Every bundled core is fetched unmodified from official `MetaCubeX/mihomo` releases and SHA-256 verified by GitHub Actions; if quarantined, verify the SHA-256 listed on the release page and in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), then restore and trust `bin\clash-amd64.exe` in your antivirus.
 </details>
 
 ---
