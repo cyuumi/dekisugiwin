@@ -1027,7 +1027,41 @@ namespace dekisugiwin.Core
             if (Directory.Exists(BaseDir)) {
                 string[] oldFiles = Directory.GetFiles(BaseDir, "*.old", SearchOption.AllDirectories);
                 for (int i = 0; i < oldFiles.Length; i++) {
-                    try { File.Delete(oldFiles[i]); } catch {}
+                    string oldPath = oldFiles[i];
+                    try {
+                        if (oldPath.Length <= 4) continue;
+                        string origPath = oldPath.Substring(0, oldPath.Length - 4);
+                        bool origMissingOrEmpty = !File.Exists(origPath);
+                        if (!origMissingOrEmpty) {
+                            try { origMissingOrEmpty = (new FileInfo(origPath).Length == 0); } catch { origMissingOrEmpty = false; }
+                        }
+                        if (origMissingOrEmpty) {
+                            try {
+                                if (File.Exists(origPath)) File.Delete(origPath);
+                                File.Move(oldPath, origPath);
+                                AppLogger.Error("StartupAutoHeal.RestoreFromOld", new Exception("Restored missing/empty file from backup: " + origPath));
+                            } catch (Exception restoreEx) {
+                                AppLogger.Error("StartupAutoHeal.RestoreFromOld", restoreEx);
+                            }
+                        } else {
+                            File.Delete(oldPath);
+                        }
+                    } catch {}
+                }
+                string[] newFiles = Directory.GetFiles(BaseDir, "*.new", SearchOption.AllDirectories);
+                for (int i = 0; i < newFiles.Length; i++) {
+                    string newPath = newFiles[i];
+                    try {
+                        if (newPath.Length <= 4) continue;
+                        string origPath = newPath.Substring(0, newPath.Length - 4);
+                        bool origHealthy = File.Exists(origPath);
+                        if (origHealthy) {
+                            try { origHealthy = (new FileInfo(origPath).Length > 0); } catch { origHealthy = false; }
+                        }
+                        if (origHealthy) {
+                            File.Delete(newPath);
+                        }
+                    } catch {}
                 }
                 string tempUpd = Path.Combine(BaseDir, "temp_update");
                 if (Directory.Exists(tempUpd)) {

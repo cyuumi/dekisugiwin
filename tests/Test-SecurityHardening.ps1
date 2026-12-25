@@ -479,6 +479,105 @@ public static class PreloadStressRunner
         $sleepProc.Dispose()
     }
 
+    # === P0-6: Self-update rollback safety, panel asset routing, slow-speed switch & auto-heal ===
+    $tUpdSvc = $asm.GetType("dekisugiwin.Core.UpdateService", $true)
+
+    # P0-6a: SelectReleaseAssets splits standard, compatible, and _panel.zip cleanly
+    $mSelAssets = $tUpdSvc.GetMethod("SelectReleaseAssets", $flags)
+    Assert-True "P0-6a: SelectReleaseAssets method exists" ($mSelAssets -ne $null)
+    $rawAssets = New-Object System.Collections.ArrayList
+    $aStd = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $aStd["name"] = "dekisugiwin-v1.0.2.zip"; $aStd["browser_download_url"] = "https://example.invalid/std.zip"
+    $aCmp = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $aCmp["name"] = "dekisugiwin-v1.0.2-compatible.zip"; $aCmp["browser_download_url"] = "https://example.invalid/cmp.zip"
+    $aPan = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $aPan["name"] = "dekisugiwin-v1.0.2_panel.zip"; $aPan["browser_download_url"] = "https://example.invalid/panel.zip"
+    [void]$rawAssets.Add($aPan.PSObject.BaseObject)
+    [void]$rawAssets.Add($aCmp.PSObject.BaseObject)
+    [void]$rawAssets.Add($aStd.PSObject.BaseObject)
+    $mockAssets = [System.Collections.ArrayList]($rawAssets.PSObject.BaseObject)
+    [object[]]$selStdArgs = @($mockAssets, $false, $null, $null)
+    $mSelAssets.Invoke($null, $selStdArgs) | Out-Null
+    [object[]]$selCmpArgs = @($mockAssets, $true, $null, $null)
+    $mSelAssets.Invoke($null, $selCmpArgs) | Out-Null
+    $stdPickName = [string]$selStdArgs[2]["name"]
+    $stdPanName = [string]$selStdArgs[3]["name"]
+    $cmpPickName = [string]$selCmpArgs[2]["name"]
+    $asciiOrderOk = ([string]::CompareOrdinal("dekisugiwin-v1.0.2.zip", "dekisugiwin-v1.0.2_panel.zip") -lt 0)
+    Assert-True "P0-6a: SelectReleaseAssets picks standard/compatible/panel cleanly and _panel sorts after .zip" ($stdPickName -eq "dekisugiwin-v1.0.2.zip" -and $cmpPickName -eq "dekisugiwin-v1.0.2-compatible.zip" -and $stdPanName -eq "dekisugiwin-v1.0.2_panel.zip" -and $asciiOrderOk) "std=$stdPickName cmp=$cmpPickName pan=$stdPanName ascii=$asciiOrderOk"
+
+    # P0-6b: ReplaceFileSafelyWithRollback protects clash-amd64.exe and handles identical/valid/invalid sources
+    $mReplaceSafe = $tUpdSvc.GetMethod("ReplaceFileSafelyWithRollback", $flags)
+    Assert-True "P0-6b: ReplaceFileSafelyWithRollback method exists" ($mReplaceSafe -ne $null)
+    $repDir = [string](Join-Path $tmpRoot "upd_replace")
+    New-Item -ItemType Directory -Force -Path $repDir | Out-Null
+    $fakeKernelDst = [string](Join-Path $repDir "clash-amd64.exe")
+    $origBytes = New-Object byte[] 120000
+    $origBytes[0] = 0x4D; $origBytes[1] = 0x5A; $origBytes[2] = 0x11
+    [System.IO.File]::WriteAllBytes($fakeKernelDst, $origBytes)
+
+    $badSrc = [string](Join-Path $repDir "bad_src.bin")
+    [System.IO.File]::WriteAllText($badSrc, "not a pe", (New-Object System.Text.UTF8Encoding($false)))
+    [object[]]$repBadArgs = @($badSrc, $fakeKernelDst, $true, "")
+    $repBadOk = [bool]($mReplaceSafe.Invoke($null, $repBadArgs))
+    Assert-True "P0-6b: invalid PE blocked without touching existing kernel" ((-not $repBadOk) -and (Test-Path -LiteralPath $fakeKernelDst) -and ((Get-Item -LiteralPath $fakeKernelDst).Length -eq 120000)) "ok=$repBadOk err=$($repBadArgs[3])"
+
+    $sameSrc = [string](Join-Path $repDir "same_src.exe")
+    [System.IO.File]::WriteAllBytes($sameSrc, $origBytes)
+    [object[]]$repSameArgs = @($sameSrc, $fakeKernelDst, $true, "")
+    $repSameOk = [bool]($mReplaceSafe.Invoke($null, $repSameArgs))
+    $noOldCreated = (-not (Test-Path -LiteralPath ($fakeKernelDst + ".old")))
+    Assert-True "P0-6b: identical SHA-256 skips file touch cleanly" ($repSameOk -and $noOldCreated) "ok=$repSameOk noOld=$noOldCreated"
+
+    $newSrc = [string](Join-Path $repDir "new_src.exe")
+    $newBytes = New-Object byte[] 121000
+    $newBytes[0] = 0x4D; $newBytes[1] = 0x5A; $newBytes[2] = 0x22
+    [System.IO.File]::WriteAllBytes($newSrc, $newBytes)
+    [object[]]$repNewArgs = @($newSrc, $fakeKernelDst, $true, "")
+    $repNewOk = [bool]($mReplaceSafe.Invoke($null, $repNewArgs))
+    Assert-True "P0-6b: valid replacement succeeds and preserves .old backup for critical binary" ($repNewOk -and ((Get-Item -LiteralPath $fakeKernelDst).Length -eq 121000) -and (Test-Path -LiteralPath ($fakeKernelDst + ".old"))) "ok=$repNewOk err=$($repNewArgs[3])"
+
+    # P0-6c: RunStartupAutoHealCleanup restores missing target from .old and removes stale .old when healthy
+    $healRoot = [string](Join-Path $tmpRoot "upd_heal")
+    $healBin = [string](Join-Path $healRoot "bin")
+    New-Item -ItemType Directory -Force -Path $healBin | Out-Null
+    $origBase2 = $fBaseDir.GetValue($null)
+    try {
+        $fBaseDir.SetValue($null, $healRoot)
+        $missingOrig = [string](Join-Path $healBin "clash-amd64.exe")
+        $missingOld = $missingOrig + ".old"
+        [System.IO.File]::WriteAllBytes($missingOld, $origBytes)
+
+        $healthyOrig = [string](Join-Path $healRoot "healthy.dat")
+        $healthyOld = $healthyOrig + ".old"
+        [System.IO.File]::WriteAllText($healthyOrig, "ok", (New-Object System.Text.UTF8Encoding($false)))
+        [System.IO.File]::WriteAllText($healthyOld, "stale", (New-Object System.Text.UTF8Encoding($false)))
+
+        $mHeal = $tCore.GetMethod("RunStartupAutoHealCleanup", $flags)
+        $mHeal.Invoke($null, $null) | Out-Null
+        $restoredOk = ((Test-Path -LiteralPath $missingOrig) -and ((Get-Item -LiteralPath $missingOrig).Length -eq 120000) -and (-not (Test-Path -LiteralPath $missingOld)))
+        $cleanedOk = ((Test-Path -LiteralPath $healthyOrig) -and (-not (Test-Path -LiteralPath $healthyOld)))
+        Assert-True "P0-6c: RunStartupAutoHealCleanup restores missing file from .old and deletes stale .old" ($restoredOk -and $cleanedOk) "restored=$restoredOk cleaned=$cleanedOk"
+    } finally {
+        $fBaseDir.SetValue($null, $origBase2)
+    }
+
+    # P0-6d: BuildDownloadRoutes and ShouldTriggerSlowSpeedSwitch
+    $mBuildRoutes = $tUpdSvc.GetMethod("BuildDownloadRoutes", $flags)
+    $mSlowSwitch = $tUpdSvc.GetMethod("ShouldTriggerSlowSpeedSwitch", $flags)
+    $routesWithProxy = $mBuildRoutes.Invoke($null, @("https://github.com/example/pkg.zip", ("a" * 64), "http://127.0.0.1:7890"))
+    $routesNoProxy = $mBuildRoutes.Invoke($null, @("https://github.com/example/pkg.zip", ("a" * 64), ""))
+    $routesLoopback = $mBuildRoutes.Invoke($null, @("http://127.0.0.1:12345/pkg.zip", ("a" * 64), "http://127.0.0.1:7890"))
+    $routesOk = ($routesWithProxy.Count -eq 4 -and $routesWithProxy[0].ProxyAddress -eq "http://127.0.0.1:7890" -and $routesWithProxy[2].ForceDirect -eq $true -and $routesNoProxy.Count -eq 2 -and $routesNoProxy[1].ForceDirect -eq $true -and $routesLoopback.Count -eq 1 -and $routesLoopback[0].ForceDirect -eq $true)
+    Assert-True "P0-6d: BuildDownloadRoutes orders proxy/default/mirror-direct properly" $routesOk "wP=$($routesWithProxy.Count) nP=$($routesNoProxy.Count) lb=$($routesLoopback.Count)"
+
+    $swWarmup = [bool]($mSlowSwitch.Invoke($null, @([double]3.0, [double]10000.0, [long]30000, [long]1000000, $true)))
+    $swSlow = [bool]($mSlowSwitch.Invoke($null, @([double]8.0, [double]20000.0, [long]160000, [long]1000000, $true)))
+    $swFast = [bool]($mSlowSwitch.Invoke($null, @([double]8.0, [double]500000.0, [long]500000, [long]1000000, $true)))
+    $swNearEnd = [bool]($mSlowSwitch.Invoke($null, @([double]12.0, [double]20000.0, [long]900000, [long]1000000, $true)))
+    $swLast = [bool]($mSlowSwitch.Invoke($null, @([double]12.0, [double]20000.0, [long]160000, [long]1000000, $false)))
+    Assert-True "P0-6d: ShouldTriggerSlowSpeedSwitch honors warmup, threshold, 85% guard, and last-route guard" ((-not $swWarmup) -and $swSlow -and (-not $swFast) -and (-not $swNearEnd) -and (-not $swLast)) "w=$swWarmup s=$swSlow f=$swFast n=$swNearEnd l=$swLast"
+
     # === P3-3: build_pure_cs.ps1 detects unlisted .cs file ===
     $dummyCs = Join-Path $RepoRoot "src-cs\Core\_TempUnlistedCheck.cs"
     $buildScript = Join-Path $RepoRoot "build_pure_cs.ps1"

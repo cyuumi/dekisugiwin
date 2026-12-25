@@ -481,15 +481,20 @@ namespace dekisugiwin.UI
                 {
                     if (result.Success)
                     {
-                        if (result.HasNewVersion && !string.IsNullOrEmpty(result.DownloadUrl))
+                        if (result.HasNewVersion && (!string.IsNullOrEmpty(result.DownloadUrl) || result.CanUsePanelUpdate))
                         {
-                            bool doUpdate = UpdateService.ShowChangelogDialog(this, result.LatestVersion, result.Changelog);
-                            if (doUpdate)
+                            UpdateInstallMode mode = UpdateService.ShowChangelogDialog(this, result);
+                            if (mode == UpdateInstallMode.PanelOnly && result.CanUsePanelUpdate)
                             {
                                 _btnNavUpdate.ShowRedDot = false;
-                                UpdateService.InvokeAppSelfUpdate(this, result.DownloadUrl, result.LatestVersion, result.ExpectedSha256);
+                                UpdateService.InvokeAppSelfUpdate(this, result.PanelDownloadUrl, result.LatestVersion, result.PanelExpectedSha256, true);
                             }
-                            else
+                            else if (mode == UpdateInstallMode.FullBundle && !string.IsNullOrEmpty(result.DownloadUrl))
+                            {
+                                _btnNavUpdate.ShowRedDot = false;
+                                UpdateService.InvokeAppSelfUpdate(this, result.DownloadUrl, result.LatestVersion, result.ExpectedSha256, false);
+                            }
+                            else if (mode == UpdateInstallMode.Cancel)
                             {
                                 _btnNavUpdate.ShowRedDot = true;
                             }

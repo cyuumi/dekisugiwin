@@ -582,8 +582,85 @@ function New-StagedZipPackage {
     }
 }
 
+function New-PanelZipPackage {
+    param([string]$PkgName)
+    $stage = Join-Path $OutDir (".stage-" + $PkgName + "-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    $zip = Join-Path $OutDir "$PkgName.zip"
+    foreach ($f in @($zip, "$zip.sha256")) { if (Test-Path $f) { Remove-Item $f -Force } }
+    $null = New-Item -ItemType Directory -Force -Path $stage
+    try {
+        Write-Host "==> Staging [panel-only] $PkgName" -ForegroundColor Cyan
+        Copy-Item $ExePath (Join-Path $stage "dekisugiwin.exe") -Force
+
+        $cfgSrc = Join-Path $Root "config"
+        $cfgDst = Join-Path $stage "config"
+        $null = New-Item -ItemType Directory -Force -Path $cfgDst
+        Copy-Item (Join-Path $cfgSrc "default.yaml") (Join-Path $cfgDst "default.yaml") -Force
+        Copy-Item (Join-Path $cfgSrc "rules") (Join-Path $cfgDst "rules") -Recurse -Force
+
+        foreach ($f in "LICENSE", "THIRD_PARTY_NOTICES.md", "app_icon.ico") {
+            $srcFile = Join-Path $Root $f
+            if (-not (Test-Path $srcFile)) { throw "Required repository file missing: $srcFile" }
+            Copy-Item $srcFile $stage -Force
+        }
+        $licSrc = Join-Path $Root "licenses"
+        if (-not (Test-Path $licSrc)) { throw "Missing licenses directory: $licSrc" }
+        Copy-Item $licSrc (Join-Path $stage "licenses") -Recurse -Force
+        Copy-Item (Join-Path $Root "LICENSE") (Join-Path $stage "licenses\GPL-3.0.txt") -Force
+
+        Write-Host "==> Scanning [panel-only] staged text files ($($patterns.Count) rules)..." -ForegroundColor Cyan
+        $hits = @()
+        foreach ($file in (Get-ChildItem $stage -Recurse -File | Where-Object { $textExt -contains $_.Extension.ToLower() })) {
+            $content = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
+            foreach ($p in $patterns) {
+                if ($content -match $p.Rx) { $hits += "$($p.Name): $($file.FullName.Substring($stage.Length + 1))" }
+            }
+        }
+        if ($hits.Count -gt 0) {
+            $hits | ForEach-Object { Write-Host "  LEAK? $_" -ForegroundColor Red }
+            throw "Leak scan failed on $PkgName"
+        }
+
+        Write-Host "==> Writing $PkgName.zip" -ForegroundColor Cyan
+        $zipStream = [System.IO.File]::Open($zip, [System.IO.FileMode]::Create)
+        $archive = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($file in (Get-ChildItem $stage -Recurse -File)) {
+                $rel = $file.FullName.Substring($stage.Length + 1).Replace('\', '/')
+                $entry = $archive.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
+                $entry.LastWriteTime = $file.LastWriteTime
+                $entryStream = $entry.Open()
+                $inStream = [System.IO.File]::OpenRead($file.FullName)
+                try { $inStream.CopyTo($entryStream) } finally { $inStream.Close(); $entryStream.Close() }
+            }
+        } finally {
+            $archive.Dispose()
+            $zipStream.Close()
+        }
+
+        $z = [System.IO.Compression.ZipFile]::OpenRead($zip)
+        try { $names = @($z.Entries | ForEach-Object { $_.FullName }) } finally { $z.Dispose() }
+        foreach ($m in "dekisugiwin.exe", "app_icon.ico", "config/default.yaml", "LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/GPL-3.0.txt", "licenses/MIT-zashboard.txt") {
+            if ($names -notcontains $m) { throw "Panel package $PkgName missing required entry '$m'" }
+        }
+        $bad = @($names | Where-Object { $_ -match '(?i)^bin/clash-amd64\.exe$|^config/geoip\.metadb$|^config/GeoSite\.dat$|^config/Web/Zash/|settings\.xml$|original.*\.yaml$|\.log$|\.ps1$|\.cs$|cache\.db$|\\' })
+        if ($bad.Count -gt 0) { throw "Panel package $PkgName contains forbidden entries: $($bad -join ', ')" }
+
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        [System.IO.File]::WriteAllText("$zip.sha256", "$hash  $PkgName.zip`n", [System.Text.Encoding]::ASCII)
+
+        $kb = [Math]::Round((Get-Item $zip).Length / 1KB, 1)
+        Write-Host "  Built [panel-only]: $zip ($kb KB, $($names.Count) entries)" -ForegroundColor Green
+        Write-Host "  SHA-256: $hash"
+        return [PSCustomObject]@{ Zip = $zip; Sha256File = "$zip.sha256"; Sha256 = $hash; Entries = $names.Count }
+    } finally {
+        if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 $stdPkg = New-StagedZipPackage -PkgName "dekisugiwin-$Version" -KernelSourcePath $mihomo.StandardExePath -VariantLabel "standard ($($mihomo.Tag) $($mihomo.StandardGoAmd64))"
 $cmpPkg = New-StagedZipPackage -PkgName "dekisugiwin-$Version-compatible" -KernelSourcePath $mihomo.CompatExePath -VariantLabel "compatible ($($mihomo.Tag) $($mihomo.CompatGoAmd64))"
+$panelPkg = New-PanelZipPackage -PkgName "dekisugiwin-${Version}_panel"
 
 $result = [ordered]@{
     Version            = $Version
@@ -600,6 +677,8 @@ $result = [ordered]@{
     StandardZipSha256  = $stdPkg.Sha256
     CompatZip          = $cmpPkg.Zip
     CompatZipSha256    = $cmpPkg.Sha256
+    PanelZip           = $panelPkg.Zip
+    PanelZipSha256     = $panelPkg.Sha256
 }
 if ($ManifestOutPath) {
     [System.IO.File]::WriteAllText($ManifestOutPath, ($result | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))

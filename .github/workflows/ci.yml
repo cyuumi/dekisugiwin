@@ -154,7 +154,7 @@ jobs:
           Copy-Item -LiteralPath $coreExe.FullName -Destination $targetExe -Force
           Write-Host "Verified Mihomo core ready: $targetExe (SHA-256: $actualSha)" -ForegroundColor Green
 
-      - name: Run full automated test suite (163 assertions)
+      - name: Run full automated test suite (172 assertions)
         shell: powershell
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8

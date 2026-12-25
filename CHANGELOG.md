@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-25
+
+### Fixed / 严重问题修复
+- **根治自更新替换内核可能丢失 `clash-amd64.exe` 的致命问题**：
+  - [`UpdateService.ReplaceFileSafelyWithRollback`](src-cs/Core/UpdateService.cs)：新增 PE 头与体积校核、同 SHA-256 零触碰跳过、先暂存 `.new`（最多重试 5 次应对杀软扫描锁）再备份 `.old` 并推进 `.new`、任何失败立即从 `.old` 回滚；关键文件失败直接中止更新并抛错，严禁吞异常；全量更新阶段 5 末尾强制校验 `bin\clash-amd64.exe` 有效后才允许替换主程序重启。
+  - [`CoreLifecycleEngine.RunStartupAutoHealCleanup`](src-cs/Core/CoreLifecycleEngine.SystemServices.cs)：清理 `*.old` 前先核验原文件是否存在且非空；若原文件缺失或为 0 字节，自动从 `.old` 还原并记日志，仅在原文件健康时清理残留 `.old` / `.new`。
+
+### Added & Improved / 新增与优化
+- **轻量面板快速更新通道（`dekisugiwin-v1.0.2_panel.zip`，~0.6 MB）**：
+  - [`Package-Release.ps1`](.github/scripts/Package-Release.ps1) 与 [`release.yml`](.github/workflows/release.yml) 同步产出面板增量包（含主程序、图标、`config/default.yaml`、`config/rules/*` 与许可文件，不含内核/GeoData/Zashboard，按字典序排在 `.zip` 后 100% 向后兼容 `v1.0.0`/`v1.0.1` 老客户端）。
+  - 更新确认弹窗新增莫兰迪酒红两段切换胶囊（本地内核/Zashboard 完整且指令集兼容时显示），默认 **仅更新面板（不断网秒更，模板无变更时不重写 `config.yaml`）**，亦可切换为 **全量更新（含内核）**。
+- **高速多通道下载器与进度窗升级**：
+  - 自动探活运行中的本机 `mixed-port` 作为优先代理（同时覆盖更新检查、`.sha256` 拉取与包下载），按 `本地代理 → 直连/系统代理 → 镜像直连 (ghfast.top) → 镜像代理` 有序回退。
+  - 128 KB 缓冲 + 6 秒预热后 `< 80 KB/s` 低速自动熔断切线（已下 `>= 85%` 或无备用通道时不切）。
+  - 进度窗新增实时速率、当前通道显示及可立即 `Abort()` 的「取消 / Cancel」按钮（进入写盘安装阶段自动禁用），取消后静默清理 `temp_update` 不弹报错框。
+
+### Testing & CI / 自动化测试与 CI
+- [`tests/Test-SecurityHardening.ps1`](tests/Test-SecurityHardening.ps1) 新增 `P0-6a/b/c/d` 共 9 条断言（资产拆分与向后兼容排序、原子替换/回滚保护、启动自愈防误删、路由优先级与低速熔断逻辑），CI 自动化测试套件扩展至 **172 项断言**。
+
 ## [1.0.1] - 2026-12-25
 
 ### Refactored / 架构重构
