@@ -788,6 +788,93 @@ $m1 = [string]($parseMode.Invoke($null, @('{"port":7890,"mode":"rule"}')))
 $m2 = [string]($parseMode.Invoke($null, @('{"port": 7890, "mode": "global"}')))
 Assert-True ($m1 -eq "rule" -and $m2 -eq "global") "C14c: ParseModeFromConfigsJson handles compact and spaced JSON" "m1=$m1 m2=$m2"
 
+# Case 15: YAML edge-syntax regression tests (quoted colon/hash/escape, block scalar, alias merge)
+$edgeHosts = @"
+hosts:
+  "edge.local": "192.0.2.10" # trailing comment after quoted value
+  "esc.local": 'foo:bar#baz'
+"@
+$edgeDns = @"
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  listen: 0.0.0.0:1053
+  fake-ip-filter:
+    - "+.edge:test.local" # keep colon
+    - 'a#b.local'
+  nameserver:
+    - "https://223.5.5.5/dns-query#🌐 Direct"
+"@
+$asmEdge1 = Invoke-Assemble $baseDefault "" $edgeDns "" $edgeHosts ""
+Assert-True ($asmEdge1.Contains('"esc.local": ''foo:bar#baz''') -and $asmEdge1.Contains('"+.edge:test.local"') -and $asmEdge1.Contains('''a#b.local''')) "C15a: quoted colon, hash, and trailing comments preserved verbatim"
+Assert-True ($asmEdge1.Contains('"edge.local": "192.0.2.10"') -and $asmEdge1.Contains('https://223.5.5.5/dns-query#🌐 Direct')) "C15a: quoted IP and DNS fragment URL preserved"
+
+$blockScalarBase = @"
+mixed-port: 7890
+x-note: &BaseNote |
+  line1: keep
+  line2 # not a comment
+x-folded: >
+  hello
+  world
+p_tmpl: &p_base
+  type: direct
+  udp: true
+proxies:
+  - name: BaseDirect
+    <<: *p_base
+proxy-groups:
+  - name: Main Proxy
+    type: select
+    proxies:
+      - BaseDirect
+rules:
+  - MATCH,Main Proxy
+"@
+$asmEdge2 = Invoke-Assemble $blockScalarBase "mixed-port: 7895`n" $edgeDns "sniffer:`n  enable: false`n" $edgeHosts "+rules:`n  - `"DOMAIN,pre.local,BaseDirect`"`n"
+$edge2Ok = ($asmEdge2.Contains("x-note: &BaseNote |") -and
+            $asmEdge2.Contains("  line2 # not a comment") -and
+            $asmEdge2.Contains("x-folded: >") -and
+            $asmEdge2.Contains("&p_base") -and
+            $asmEdge2.Contains("<<: *p_base"))
+Assert-True $edge2Ok "C15b: block scalars (| and >) and YAML anchors preserved intact"
+
+if ($hasClash) {
+    $tempDir3 = Join-Path ([System.IO.Path]::GetTempPath()) ("dekisugi_edge_test_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $tempDir3 | Out-Null
+    try {
+        $edgePath = Join-Path $tempDir3 "edge_alias.yaml"
+        $edgeAliasClean = $blockScalarBase.Replace("x-note: &BaseNote |", "x-note: |").Replace("x-folded: >", "x-folded: >")
+        $edgeAliasMerged = Invoke-Assemble $edgeAliasClean "mixed-port: 7895`n" @"
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  nameserver:
+    - 223.5.5.5
+"@ "sniffer:`n  enable: false`n" @"
+hosts:
+  "edge.local": "192.0.2.10"
+"@ "+rules:`n  - `"DOMAIN,pre.local,BaseDirect`"`n"
+        [System.IO.File]::WriteAllText($edgePath, $edgeAliasMerged, (New-Object System.Text.UTF8Encoding($false)))
+        $psi3 = New-Object System.Diagnostics.ProcessStartInfo
+        $psi3.FileName = $ClashPath
+        $psi3.Arguments = "-d `"$tempDir3`" -f `"$edgePath`" -t"
+        $psi3.UseShellExecute = $false
+        $psi3.CreateNoWindow = $true
+        $psi3.RedirectStandardOutput = $true
+        $psi3.RedirectStandardError = $true
+        $p3 = [System.Diagnostics.Process]::Start($psi3)
+        $out3 = $p3.StandardOutput.ReadToEnd()
+        $err3 = $p3.StandardError.ReadToEnd()
+        $p3.WaitForExit(15000) | Out-Null
+        Assert-True ($p3.ExitCode -eq 0) "C15c: clash -t validates alias (<<: *p_base) + block scalars + all 5 overrides" "code=$($p3.ExitCode) out=$out3 err=$err3"
+    } finally {
+        if (Test-Path -LiteralPath $tempDir3) { Remove-Item -LiteralPath $tempDir3 -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+} else {
+    Write-Skip "C15c: clash -t validates alias (<<: *p_base) + block scalars + all 5 overrides"
+}
+
 Write-Host ""
 Write-Host "Overrides & Nodes Summary: Passed=$script:passed Failed=$script:failed Skipped=$script:skipped" -ForegroundColor $(if ($script:failed -eq 0) { "Green" } else { "Red" })
 if ($script:failed -ne 0) { exit 1 }

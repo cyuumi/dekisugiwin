@@ -401,6 +401,84 @@ public static class PreloadStressRunner
     $xmlResolverProp = $xmlDoc.GetType().GetProperty("XmlResolver")
     Assert-True "P2-4: CreateSafeXmlDocument sets XmlResolver to null" ($xmlDoc -ne $null -and $xmlResolverProp -ne $null)
 
+    # === P0-4: STARTUPINFOEX + PROC_THREAD_ATTRIBUTE_HANDLE_LIST ===
+    $mStartLog = $tCore.GetMethods($flags) | Where-Object { $_.Name -eq "StartHiddenProcessWithLog" -and $_.GetParameters().Length -eq 8 } | Select-Object -First 1
+    Assert-True "P0-4: StartHiddenProcessWithLog(8 args) exists" ($mStartLog -ne $null)
+    $mClose = $tCore.GetMethod("CloseHandle", $flags)
+    $logFile = [string](Join-Path $tmpRoot "handle_list_test.log")
+    [object[]]$startArgs = @([string]$psPath, '-NoProfile -Command "Write-Output ''HANDLE_LIST_OK''"', [string]$tmpRoot, [string]$logFile, [IntPtr]::Zero, 0, 0, $false)
+    $startedOk = [bool]($mStartLog.Invoke($null, $startArgs))
+    $childH = [IntPtr]$startArgs[4]
+    $childPid = [int]$startArgs[5]
+    $usedList = [bool]$startArgs[7]
+    if ($childPid -gt 0) {
+        try {
+            $cp = [System.Diagnostics.Process]::GetProcessById($childPid)
+            [void]$cp.WaitForExit(5000)
+            $cp.Dispose()
+        } catch {}
+    }
+    if ($childH -ne [IntPtr]::Zero -and $mClose -ne $null) {
+        [void]$mClose.Invoke($null, @($childH))
+    }
+    $logText = if (Test-Path -LiteralPath $logFile) { [System.IO.File]::ReadAllText($logFile, [System.Text.Encoding]::UTF8) } else { "" }
+    Assert-True "P0-4: StartHiddenProcessWithLog uses PROC_THREAD_ATTRIBUTE_HANDLE_LIST and redirects stdout" ($startedOk -and $childPid -gt 0 -and $usedList -and $logText.Contains("HANDLE_LIST_OK")) "ok=$startedOk pid=$childPid usedList=$usedList log='$logText'"
+
+    # === P0-5: Transactional system proxy restore (failure injection) ===
+    $fBaseDir = $tCore.GetField("_baseDir", [System.Reflection.BindingFlags]'NonPublic,Static')
+    $origBaseDir = $fBaseDir.GetValue($null)
+    $txRoot = [string](Join-Path $tmpRoot "tx_proxy")
+    $txCfgDir = [string](Join-Path $txRoot "config")
+    New-Item -ItemType Directory -Force -Path $txCfgDir | Out-Null
+    try {
+        $fBaseDir.SetValue($null, $txRoot)
+        $txXml = '<?xml version="1.0" encoding="utf-8"?><Settings><SavedSystemProxy Enable="1" Server="10.20.30.40:8080" Override="corp.local" /></Settings>'
+        [System.IO.File]::WriteAllText((Join-Path $txCfgDir "settings.xml"), $txXml, (New-Object System.Text.UTF8Encoding($false)))
+
+        $mReadBak = $tCore.GetMethod("TryReadSavedSystemProxyFromSettings", $flags)
+        $mRestoreTx = $tCore.GetMethod("RestoreSavedSystemProxyTransactional", $flags)
+        Assert-True "P0-5: transactional restore methods exist" ($mReadBak -ne $null -and $mRestoreTx -ne $null)
+
+        # (a) Callback returns false -> backup must survive
+        $cbFalse = [System.Func[int,string,string,bool]]{ param($e,$s,$o) return $false }
+        [object[]]$txArgs1 = @($cbFalse, $false, 0)
+        $txRes1 = [bool]($mRestoreTx.Invoke($null, $txArgs1))
+        [object[]]$rd1 = @(0, "", "")
+        $stillThere1 = [bool]($mReadBak.Invoke($null, $rd1))
+        Assert-True "P0-5a: failed restore callback preserves SavedSystemProxy backup" ((-not $txRes1) -and [bool]$txArgs1[1] -and $stillThere1 -and [string]$rd1[1] -eq "10.20.30.40:8080") "txRes=$txRes1 stillThere=$stillThere1 srv=$($rd1[1])"
+
+        # (b) Callback throws exception -> backup must survive
+        $cbThrow = [System.Func[int,string,string,bool]]{ param($e,$s,$o) throw "simulated registry error" }
+        [object[]]$txArgs2 = @($cbThrow, $false, 0)
+        $txRes2 = [bool]($mRestoreTx.Invoke($null, $txArgs2))
+        [object[]]$rd2 = @(0, "", "")
+        $stillThere2 = [bool]($mReadBak.Invoke($null, $rd2))
+        Assert-True "P0-5b: throwing restore callback preserves SavedSystemProxy backup" ((-not $txRes2) -and [bool]$txArgs2[1] -and $stillThere2) "txRes=$txRes2 stillThere=$stillThere2"
+
+        # (c) Callback returns true -> backup is cleared
+        $cbTrue = [System.Func[int,string,string,bool]]{ param($e,$s,$o) return ($e -eq 1 -and $s -eq "10.20.30.40:8080" -and $o -eq "corp.local") }
+        [object[]]$txArgs3 = @($cbTrue, $false, 0)
+        $txRes3 = [bool]($mRestoreTx.Invoke($null, $txArgs3))
+        [object[]]$rd3 = @(0, "", "")
+        $stillThere3 = [bool]($mReadBak.Invoke($null, $rd3))
+        Assert-True "P0-5c: successful restore clears SavedSystemProxy backup" ($txRes3 -and [bool]$txArgs3[1] -and [int]$txArgs3[2] -eq 1 -and (-not $stillThere3)) "txRes=$txRes3 bit=$($txArgs3[2]) stillThere=$stillThere3"
+    } finally {
+        $fBaseDir.SetValue($null, $origBaseDir)
+    }
+
+    # === P1-4: TerminateProcessWithConfirm ===
+    $mTermConfirm = $tCore.GetMethod("TerminateProcessWithConfirm", $flags)
+    Assert-True "P1-4: TerminateProcessWithConfirm method exists" ($mTermConfirm -ne $null)
+    $sleepProc = Start-Process -FilePath $psPath -ArgumentList "-NoProfile -Command Start-Sleep -Seconds 10" -PassThru -WindowStyle Hidden
+    try {
+        [object[]]$termArgs = @([System.Diagnostics.Process]($sleepProc.PSObject.BaseObject), 1500, 1000, $false)
+        $termOk = [bool]($mTermConfirm.Invoke($null, $termArgs))
+        Assert-True "P1-4: TerminateProcessWithConfirm exits child cleanly" ($termOk -and $sleepProc.HasExited) "termOk=$termOk hasExited=$($sleepProc.HasExited)"
+    } finally {
+        try { if (-not $sleepProc.HasExited) { $sleepProc.Kill() } } catch {}
+        $sleepProc.Dispose()
+    }
+
     # === P3-3: build_pure_cs.ps1 detects unlisted .cs file ===
     $dummyCs = Join-Path $RepoRoot "src-cs\Core\_TempUnlistedCheck.cs"
     $buildScript = Join-Path $RepoRoot "build_pure_cs.ps1"
