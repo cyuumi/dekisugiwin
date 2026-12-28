@@ -262,6 +262,7 @@ namespace dekisugiwin.UI.Views
 
         private void SaveCustomSubscription()
         {
+            if (string.Equals(ConfigManager.GetRunMode(), "native", StringComparison.OrdinalIgnoreCase)) return;
             if (_isActionProcessing) return;
             _isActionProcessing = true;
             BtnSaveCustom.Text = "⏳ 保存生效中...\nSaving & Applying...";
@@ -325,11 +326,13 @@ namespace dekisugiwin.UI.Views
                 BtnSaveCustom.Enabled = true;
                 BtnRestoreCustom.Enabled = true;
                 _isActionProcessing = false;
+                UpdatePanelStates();
             }
         }
 
         private void RestoreDefaultConfig()
         {
+            if (string.Equals(ConfigManager.GetRunMode(), "native", StringComparison.OrdinalIgnoreCase)) return;
             if (_isActionProcessing) return;
             DialogResult res = CenterMsgBox.Show(
                 this.FindForm(),
@@ -388,6 +391,7 @@ namespace dekisugiwin.UI.Views
                     BtnRestoreCustom.Enabled = true;
                     BtnSaveCustom.Enabled = true;
                     _isActionProcessing = false;
+                    UpdatePanelStates();
                 }
             }
         }

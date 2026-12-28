@@ -732,10 +732,15 @@ public class CrispyButton : Button
         this.BorderColor = Color.FromArgb(32, 28, 48);
     }
 
-    protected override void OnMouseEnter(EventArgs e) { isHovered = true; this.Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseEnter(EventArgs e) { if (!this.Enabled) return; isHovered = true; this.Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { isHovered = false; isPressed = false; this.Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnMouseDown(MouseEventArgs mevent) { isPressed = true; this.Invalidate(); base.OnMouseDown(mevent); }
+    protected override void OnMouseDown(MouseEventArgs mevent) { if (!this.Enabled) return; isPressed = true; this.Invalidate(); base.OnMouseDown(mevent); }
     protected override void OnMouseUp(MouseEventArgs mevent) { isPressed = false; this.Invalidate(); base.OnMouseUp(mevent); }
+    protected override void OnEnabledChanged(EventArgs e) {
+        if (!this.Enabled) { isHovered = false; isPressed = false; }
+        this.Invalidate();
+        base.OnEnabledChanged(e);
+    }
 
     private static GraphicsPath CreateRoundPath(RectangleF rect, float rad) {
         GraphicsPath path = new GraphicsPath();
@@ -906,12 +911,17 @@ public class ModernTextBox : Control {
     private bool _isFocused = false;
     public Color BorderColor { get; set; }
     public Color FocusBorderColor { get; set; }
+    public Color DisabledBackColor { get; set; }
+    public Color DisabledBorderColor { get; set; }
+    public Color DisabledForeColor { get; set; }
+    public string PlaceholderText { get; set; }
     public TextBox InnerTextBox { get { return _innerTb; } }
     public override string Text {
         get { return _innerTb != null ? _innerTb.Text : base.Text; }
         set {
             if (_innerTb != null) _innerTb.Text = value;
             base.Text = value;
+            if (!this.Enabled) this.Invalidate();
         }
     }
     public override Color BackColor {
@@ -934,6 +944,10 @@ public class ModernTextBox : Control {
         this.BackColor = Color.White;
         this.BorderColor = Color.FromArgb(209, 213, 219);
         this.FocusBorderColor = Color.FromArgb(59, 130, 246);
+        this.DisabledBackColor = Color.FromArgb(218, 215, 207);
+        this.DisabledBorderColor = Color.FromArgb(196, 192, 182);
+        this.DisabledForeColor = Theme.ColorTextDisabled;
+        this.PlaceholderText = "";
         this.Size = new Size(312, 26);
         _innerTb = new TextBox();
         _innerTb.BorderStyle = BorderStyle.None;
@@ -949,7 +963,16 @@ public class ModernTextBox : Control {
             if (this.TextChanged != null) this.TextChanged(this, e);
         };
         this.Controls.Add(_innerTb);
-        this.Click += (s, e) => { _innerTb.Focus(); };
+        this.Click += (s, e) => { if (this.Enabled && _innerTb != null && _innerTb.Visible) { _innerTb.Focus(); } };
+    }
+    protected override void OnEnabledChanged(EventArgs e) {
+        if (!this.Enabled) _isFocused = false;
+        if (_innerTb != null) {
+            _innerTb.Enabled = this.Enabled;
+            _innerTb.Visible = this.Enabled;
+        }
+        this.Invalidate();
+        base.OnEnabledChanged(e);
     }
     protected override void OnResize(EventArgs e) {
         base.OnResize(e);
@@ -961,6 +984,7 @@ public class ModernTextBox : Control {
     protected override void OnPaint(PaintEventArgs e) {
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(this.Parent != null ? this.Parent.BackColor : Theme.ColorPanelBg);
         Rectangle r = new Rectangle(0, 0, this.Width - 1, this.Height - 1);
         int radius = 4;
         using (GraphicsPath path = new GraphicsPath()) {
@@ -970,13 +994,36 @@ public class ModernTextBox : Control {
             path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
             path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             path.CloseFigure();
-            using (SolidBrush br = new SolidBrush(this.BackColor)) {
+            Color fillColor = this.Enabled ? this.BackColor : this.DisabledBackColor;
+            using (SolidBrush br = new SolidBrush(fillColor)) {
                 g.FillPath(br, path);
             }
-            Color penColor = _isFocused ? this.FocusBorderColor : this.BorderColor;
-            float penW = _isFocused ? 1.5f : 1.0f;
+            Color penColor = !this.Enabled ? this.DisabledBorderColor : (_isFocused ? this.FocusBorderColor : this.BorderColor);
+            float penW = (this.Enabled && _isFocused) ? 1.5f : 1.0f;
             using (Pen pen = new Pen(penColor, penW)) {
                 g.DrawPath(pen, path);
+            }
+        }
+        if (!this.Enabled) {
+            string rawText = (_innerTb != null) ? (_innerTb.Text ?? "") : (base.Text ?? "");
+            bool isPlaceholder = string.IsNullOrEmpty(rawText);
+            string drawText;
+            if (!isPlaceholder && _innerTb != null && (_innerTb.UseSystemPasswordChar || _innerTb.PasswordChar != '\0')) {
+                drawText = new string('●', rawText.Length);
+            } else {
+                drawText = isPlaceholder ? (this.PlaceholderText ?? "") : rawText;
+            }
+            if (!string.IsNullOrEmpty(drawText)) {
+                Rectangle textRect = new Rectangle(7, 1, Math.Max(4, this.Width - 14), Math.Max(4, this.Height - 2));
+                Font drawFont = (_innerTb != null && _innerTb.Font != null) ? _innerTb.Font : this.Font;
+                Color textCol = isPlaceholder ? Color.FromArgb(156, 162, 168) : this.DisabledForeColor;
+                TextRenderer.DrawText(
+                    g,
+                    drawText,
+                    drawFont,
+                    textRect,
+                    textCol,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
         }
     }

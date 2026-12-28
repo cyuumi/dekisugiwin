@@ -72,10 +72,16 @@ namespace dekisugiwin.UI.Views
                 base.Dispose(disposing);
             }
 
-            protected override void OnMouseEnter(EventArgs e) { _hover = true; this.Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseEnter(EventArgs e) { if (!this.Enabled) return; _hover = true; this.Invalidate(); base.OnMouseEnter(e); }
             protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; this.Invalidate(); base.OnMouseLeave(e); }
             protected override void OnMouseDown(MouseEventArgs e) { if (this.Enabled) { _pressed = true; this.Invalidate(); } base.OnMouseDown(e); }
             protected override void OnMouseUp(MouseEventArgs e) { _pressed = false; this.Invalidate(); base.OnMouseUp(e); }
+            protected override void OnEnabledChanged(EventArgs e)
+            {
+                if (!this.Enabled) { _hover = false; _pressed = false; }
+                this.Invalidate();
+                base.OnEnabledChanged(e);
+            }
 
             private static System.Drawing.Drawing2D.GraphicsPath MakeRounded(RectangleF r, float radius)
             {
@@ -235,6 +241,7 @@ namespace dekisugiwin.UI.Views
         private void SetCueBanner(ModernTextBox tb, string placeholder)
         {
             if (tb == null || tb.InnerTextBox == null) return;
+            tb.PlaceholderText = placeholder ?? "";
             TextBox inner = tb.InnerTextBox;
             if (inner.IsHandleCreated)
             {
@@ -283,7 +290,6 @@ namespace dekisugiwin.UI.Views
                     _suppressModeChange = false;
                     return;
                 }
-                UpdatePanelStates();
                 HandleModeChange();
             };
             this.Controls.Add(ToggleMode);
@@ -609,8 +615,17 @@ namespace dekisugiwin.UI.Views
         private void SetPanelState(RoundedPanel panel, bool enabled)
         {
             if (panel == null) return;
+            if (!enabled && panel.ContainsFocus)
+            {
+                try
+                {
+                    Form host = this.FindForm();
+                    if (host != null) host.ActiveControl = null;
+                }
+                catch { }
+            }
             panel.Enabled = enabled;
-            panel.BackColor = Theme.ColorPanelBg;
+            panel.BackColor = enabled ? Theme.ColorPanelBg : Theme.ColorPanelDisabled;
             panel.TextColor = enabled ? Theme.ColorText : Theme.ColorTextDisabled;
             foreach (Control c in panel.Controls)
             {
@@ -620,7 +635,7 @@ namespace dekisugiwin.UI.Views
                     c.ForeColor = enabled ? Theme.ColorText : Theme.ColorTextDisabled;
                 }
             }
-            panel.Invalidate();
+            panel.Invalidate(true);
         }
 
         public void RefreshCustomNodesBadge()
@@ -650,8 +665,9 @@ namespace dekisugiwin.UI.Views
 
         public void UpdatePanelStates()
         {
-            // 无论当前处于增强模式还是原生模式，两个设置面板始终保持可用，避免先切换后配置的死锁
-            SetPanelState(PnlCustomOuter, true);
+            bool isNative = string.Equals(ConfigManager.GetRunMode(), "native", StringComparison.OrdinalIgnoreCase);
+            // 原生模式下禁用并置灰左侧增强模式设置区块；右侧原生模式设置保持可用，避免增强模式下尚未拉取 original.yaml 时无法先下载再切换的死锁
+            SetPanelState(PnlCustomOuter, !isNative);
             SetPanelState(PnlNativeOuter, true);
             RefreshCustomNodesBadge();
         }
