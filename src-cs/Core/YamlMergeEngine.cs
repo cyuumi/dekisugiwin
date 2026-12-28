@@ -1893,6 +1893,9 @@ namespace dekisugiwin.Core
                     "Main-JP", "Back-JP", "Extra-JP",
                     "Main-SG", "Back-SG", "Extra-SG",
                     "Main-US", "Back-US", "Extra-US",
+                    "Main-TW", "Back-TW", "Extra-TW",
+                    "Main-KR", "Back-KR", "Extra-KR",
+                    "Main-Others", "Back-Others", "Extra-Others",
                     "Auto", "HK", "JP", "SG", "US", "TW", "KR", "Others"
                 };
                 var relayProxies = new List<string>();

@@ -724,13 +724,29 @@ proxies:
         Assert-True ($t13c.Code -eq 0) "C13c: clash -t passes all 11 parsed protocols" "code=$($t13c.Code) out=$($t13c.Output)"
     } else { Write-Skip "C13c: clash -t passes all 11 parsed protocols" }
 
-    $twoSubBase = $baseDefault -replace '(?m)^(- name: Main-HK\r?\n)    hidden: true\r?\n', '$1'
-    $twoSubBase = $twoSubBase -replace '(?m)^(- name: Back-HK\r?\n)    hidden: true\r?\n', '$1'
-    $twoSubBase = $twoSubBase -replace '(?m)^  - name: Main-HK\r?\n    hidden: true\r?\n', "  - name: Main-HK`n"
-    $twoSubBase = $twoSubBase -replace '(?m)^  - name: Back-HK\r?\n    hidden: true\r?\n', "  - name: Back-HK`n"
+    $twoSubBase = $baseDefault
+    $relayRegions = @("HK", "JP", "SG", "US", "TW", "KR", "Others")
+    foreach ($rg in $relayRegions) {
+        $twoSubBase = $twoSubBase -replace "(?m)^(  - name: (?:Main|Back)-$rg\r?\n)    hidden: true\r?\n", '$1'
+    }
     $asm13d = Invoke-Assemble7 $twoSubBase $relayNodesYaml
     $crMatch = [regex]::Match($asm13d, '(?s)- name: Chain-Relay.*?(?=\r?\n  - name: )')
-    Assert-True ($crMatch.Success -and $crMatch.Value.Contains("Main-HK") -and $crMatch.Value.Contains("Back-HK") -and -not $crMatch.Value.Contains("Extra-HK")) "C13d: 2-sub Chain-Relay includes visible Main-HK/Back-HK and excludes Extra-HK"
+    $allIncluded = $crMatch.Success
+    $orderOk = $crMatch.Success
+    $extraExcluded = $crMatch.Success
+    $prevPos = -1
+    foreach ($rg in $relayRegions) {
+        $mName = "Main-$rg"
+        $bName = "Back-$rg"
+        $eName = "Extra-$rg"
+        if (-not $crMatch.Value.Contains($mName) -or -not $crMatch.Value.Contains($bName)) { $allIncluded = $false }
+        if ($crMatch.Value.Contains($eName)) { $extraExcluded = $false }
+        $pM = $crMatch.Value.IndexOf("- $mName")
+        $pB = $crMatch.Value.IndexOf("- $bName")
+        if ($pM -le $prevPos -or $pB -le $pM) { $orderOk = $false }
+        $prevPos = $pB
+    }
+    Assert-True ($allIncluded -and $orderOk -and $extraExcluded) "C13d: 2-sub Chain-Relay includes all 7 regions Main/Back in order and excludes Extra" "inc=$allIncluded ord=$orderOk noExtra=$extraExcluded"
     if ($hasClash) {
         $t13d = Run-ClashTest2 "case_13d.yaml" $asm13d
         Assert-True ($t13d.Code -eq 0) "C13d: clash -t passes 2-sub Chain-Relay" "code=$($t13d.Code) out=$($t13d.Output)"
