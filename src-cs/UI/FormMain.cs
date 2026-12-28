@@ -27,8 +27,11 @@ namespace dekisugiwin.UI
         private NodesView _viewNodes;
         private AdvancedView _viewAdvanced;
 
+        private const int StatusIntervalForegroundMs = 1500;
+        private const int StatusIntervalBackgroundMs = 5000;
+
         private System.Windows.Forms.Timer _statusTimer;
-        private System.Windows.Forms.Timer _checkEventTimer;
+        private System.Windows.Forms.Timer _trayRefreshTimer;
         private System.Windows.Forms.Timer _autoHealTimer;
         private System.Windows.Forms.Timer _trayHealTimer;
         private System.Windows.Forms.Timer _startupTrimTimer;
@@ -40,15 +43,17 @@ namespace dekisugiwin.UI
         private readonly ApplicationContext _appContext;
         private bool _allowExit = false;
         private EventWaitHandle _showEvent;
+        private RegisteredWaitHandle _showEventWaitHandle;
         private TaskbarTracker _taskbarTracker;
+        private bool _taskbarEventHooked = false;
+        private bool _powerEventsHooked = false;
+        private int _resumeRecoveryInFlight = 0;
+        private int _unexpectedExitHealInFlight = 0;
         private readonly Stopwatch _showDebounceSw = new Stopwatch();
-        private string _lastDisplaySig = "";
-        private int _displayPollTicks = 0;
         private int _trayRefreshMask = 0;
         private long _trayRefreshOriginTicks = 0;
         private int _trayHealCount = 0;
         private int _startupTrimCount = 0;
-        private int _keepWarmTicks = 0;
         private long _lastPreloadVersion = -1;
         private readonly object _coreCompatLock = new object();
         private bool _coreCompatWarningShown = false;
@@ -350,6 +355,7 @@ namespace dekisugiwin.UI
                     try { NodeBubbleToolTip.Instance.HideTip(); } catch { }
                     try { GC.Collect(1, GCCollectionMode.Optimized); } catch { }
                 }
+                UpdateStatusTimerCadence();
             };
             this.VisibleChanged += (s, e) =>
             {
@@ -362,13 +368,15 @@ namespace dekisugiwin.UI
                     ApplyTitleBarTheme();
                     ApplyWindowIcons();
                 }
+                UpdateStatusTimerCadence();
             };
 
             this.FormClosing += (s, e) =>
             {
                 if (e.CloseReason == CloseReason.WindowsShutDown)
                 {
-                    try { CoreLifecycleEngine.SetSystemProxy(false); } catch { }
+                    _allowExit = true;
+                    try { CoreLifecycleEngine.ShutdownCleanupFast(1500); } catch { }
                 }
                 if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
                 {
@@ -585,11 +593,39 @@ namespace dekisugiwin.UI
             }
             catch { }
 
-            try { _lastDisplaySig = Win32.GetDisplaySignature() ?? ""; } catch { }
+            _trayRefreshTimer = new System.Windows.Forms.Timer { Interval = 350 };
+            _trayRefreshTimer.Tick += TrayRefreshTimer_Tick;
 
-            _checkEventTimer = new System.Windows.Forms.Timer { Interval = 250 };
-            _checkEventTimer.Tick += CheckEventTimer_Tick;
-            _checkEventTimer.Start();
+            if (!_taskbarEventHooked)
+            {
+                TaskbarTracker.RefreshRequested += OnTaskbarRefreshRequested;
+                _taskbarEventHooked = true;
+            }
+            if (TaskbarTracker.TaskbarCreatedSignal)
+            {
+                TaskbarTracker.TaskbarCreatedSignal = false;
+                ScheduleTrayRefreshSequence();
+            }
+
+            if (_showEvent != null)
+            {
+                try
+                {
+                    _showEventWaitHandle = ThreadPool.RegisterWaitForSingleObject(_showEvent, OnShowEventSignaled, null, -1, false);
+                }
+                catch { }
+            }
+
+            if (!_powerEventsHooked)
+            {
+                try
+                {
+                    Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+                    Microsoft.Win32.SystemEvents.SessionEnding += OnSessionEnding;
+                    _powerEventsHooked = true;
+                }
+                catch { }
+            }
 
             _autoHealTimer = new System.Windows.Forms.Timer { Interval = 2500 };
             _autoHealTimer.Tick += (s, e) =>
@@ -688,6 +724,7 @@ namespace dekisugiwin.UI
                 this.ShowInTaskbar = true;
                 this.WindowState = FormWindowState.Normal;
             }
+            UpdateStatusTimerCadence();
         }
 
         public static void ShowCoreIncompatibleDialog(IWin32Window owner, CoreCompatibilityResult compat)
@@ -816,36 +853,76 @@ namespace dekisugiwin.UI
             }
         }
 
-        private void CheckEventTimer_Tick(object sender, EventArgs e)
+        private bool IsForegroundActive()
+        {
+            return this.Visible &&
+                   this.WindowState != FormWindowState.Minimized &&
+                   this.Location.X > -1000 &&
+                   this.Location.Y > -1000;
+        }
+
+        private void UpdateStatusTimerCadence()
+        {
+            if (_statusTimer == null) return;
+            int targetInterval = IsForegroundActive() ? StatusIntervalForegroundMs : StatusIntervalBackgroundMs;
+            if (_statusTimer.Interval != targetInterval)
+            {
+                _statusTimer.Interval = targetInterval;
+            }
+        }
+
+        private void OnShowEventSignaled(object state, bool timedOut)
+        {
+            if (timedOut || this.IsDisposed || !this.IsHandleCreated) return;
+            try
+            {
+                this.BeginInvoke((MethodInvoker)delegate
+                {
+                    if (!this.IsDisposed) ShowForegroundForm(true);
+                });
+            }
+            catch { }
+        }
+
+        private void ScheduleTrayRefreshSequence()
+        {
+            TaskbarTracker.TaskbarCreatedSignal = false;
+            long evtTicks = Interlocked.Read(ref TaskbarTracker.LastEventUtcTicks);
+            _trayRefreshOriginTicks = evtTicks > 0 ? evtTicks : DateTime.UtcNow.Ticks;
+            _trayRefreshMask = 7;
+            if (_trayRefreshTimer != null && !_trayRefreshTimer.Enabled)
+            {
+                _trayRefreshTimer.Start();
+            }
+        }
+
+        private void OnTaskbarRefreshRequested(object sender, EventArgs e)
+        {
+            if (this.IsDisposed) return;
+            if (this.IsHandleCreated && this.InvokeRequired)
+            {
+                try
+                {
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (!this.IsDisposed) ScheduleTrayRefreshSequence();
+                    });
+                }
+                catch { }
+            }
+            else if (this.IsHandleCreated)
+            {
+                ScheduleTrayRefreshSequence();
+            }
+        }
+
+        private void TrayRefreshTimer_Tick(object sender, EventArgs e)
         {
             try
             {
-                if (_showEvent != null && _showEvent.WaitOne(0))
-                {
-                    ShowForegroundForm(true);
-                }
-            }
-            catch { }
-
-            try
-            {
-                _displayPollTicks = (_displayPollTicks + 1) % 4;
-                if (_displayPollTicks == 0)
-                {
-                    string curDispSig = Win32.GetDisplaySignature() ?? "";
-                    if (!string.IsNullOrEmpty(curDispSig) && curDispSig != _lastDisplaySig)
-                    {
-                        _lastDisplaySig = curDispSig;
-                        TaskbarTracker.SignalRefresh();
-                    }
-                }
-
                 if (TaskbarTracker.TaskbarCreatedSignal)
                 {
-                    TaskbarTracker.TaskbarCreatedSignal = false;
-                    long evtTicks = Interlocked.Read(ref TaskbarTracker.LastEventUtcTicks);
-                    _trayRefreshOriginTicks = evtTicks > 0 ? evtTicks : DateTime.UtcNow.Ticks;
-                    _trayRefreshMask = 7;
+                    ScheduleTrayRefreshSequence();
                 }
 
                 if (_trayRefreshMask > 0)
@@ -870,8 +947,56 @@ namespace dekisugiwin.UI
                         ApplyWindowIcons();
                     }
                 }
+
+                if (_trayRefreshMask == 0 && _trayRefreshTimer != null)
+                {
+                    _trayRefreshTimer.Stop();
+                }
             }
             catch { }
+        }
+
+        private void OnPowerModeChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+        {
+            if (e == null || e.Mode != Microsoft.Win32.PowerModes.Resume || this.IsDisposed) return;
+            if (Interlocked.CompareExchange(ref _resumeRecoveryInFlight, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    Thread.Sleep(1500);
+                    CoreLifecycleEngine.RecoverAfterSystemResume();
+                    if (!this.IsDisposed && this.IsHandleCreated)
+                    {
+                        try
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate
+                            {
+                                if (!this.IsDisposed)
+                                {
+                                    TaskbarTracker.SignalRefresh();
+                                    UpdateStatusMetrics();
+                                }
+                            });
+                        }
+                        catch { }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Error("OnPowerModeChanged", ex);
+                }
+                finally
+                {
+                    _resumeRecoveryInFlight = 0;
+                }
+            });
+        }
+
+        private void OnSessionEnding(object sender, Microsoft.Win32.SessionEndingEventArgs e)
+        {
+            _allowExit = true;
+            try { CoreLifecycleEngine.ShutdownCleanupFast(1500); } catch { }
         }
 
         public void ShowForegroundForm(bool force)
@@ -934,6 +1059,8 @@ namespace dekisugiwin.UI
             this.BringToFront();
             this.Activate();
             this.Focus();
+            UpdateStatusTimerCadence();
+            UpdateStatusMetrics();
             TryPresentPendingCoreCompatibilityWarning(true);
         }
 
@@ -971,6 +1098,42 @@ namespace dekisugiwin.UI
             {
                 try { ProxyPreloadHelper.ResetAllCache(); } catch { }
                 _lastPreloadVersion = ProxyPreloadHelper.GetPreloadVersion();
+
+                bool unexpected = CoreLifecycleEngine.IsCoreExitUnexpected(
+                    true,
+                    false,
+                    _viewDashboard != null && _viewDashboard.IsActionProcessing,
+                    _allowExit,
+                    CoreLifecycleEngine.WasRecentIntentionalStop(6000));
+                if (unexpected && Interlocked.CompareExchange(ref _unexpectedExitHealInFlight, 1, 0) == 0)
+                {
+                    bool coreFileExists = false;
+                    try { coreFileExists = File.Exists(CoreLifecycleEngine.ClashPath); } catch { }
+                    AppLogger.Error("CoreUnexpectedExit", coreFileExists ? "Core process exited unexpectedly; healing system proxy." : "Core binary missing after exit; healing system proxy.");
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        try
+                        {
+                            CoreLifecycleEngine.HealOrphanSystemProxy();
+                            CoreLifecycleEngine.FlushDns();
+                        }
+                        catch (Exception ex)
+                        {
+                            AppLogger.Error("CoreUnexpectedExit.Heal", ex);
+                        }
+                        finally
+                        {
+                            _unexpectedExitHealInFlight = 0;
+                        }
+                    });
+                    if (_trayManager != null)
+                    {
+                        string warnMsg = coreFileExists
+                            ? "代理核心意外退出，已自动清理系统代理防止断网，请查看 logs 目录排查原因。\nCore exited unexpectedly; system proxy cleaned up."
+                            : "核心文件已丢失（可能被安全软件隔离）并已自动清理系统代理，请检查杀软隔离区。\nCore binary missing (possibly quarantined); system proxy cleaned up.";
+                        _trayManager.ShowWarningBalloon("代理核心异常停止 / Core Stopped Unexpectedly", warnMsg, 8000);
+                    }
+                }
             }
             _lastCoreRunning = running;
 
@@ -987,21 +1150,13 @@ namespace dekisugiwin.UI
                 }
             }
 
-            _keepWarmTicks = (_keepWarmTicks + 1) % 20;
-            if (_keepWarmTicks == 0 && !this.Visible)
+            if (IsForegroundActive())
             {
-                IntPtr h1 = this.Handle;
-                IntPtr h2 = _viewDashboard.Handle;
-            }
-
-            _viewDashboard.UpdateCoreStatusUI();
-            if (this.Visible && _viewDashboard.Visible)
-            {
-                _viewDashboard.PollLiveStateAsync();
-            }
-            else
-            {
-                _viewDashboard.SyncAllFilesFromDisk(false);
+                _viewDashboard.UpdateCoreStatusUI();
+                if (_viewDashboard.Visible)
+                {
+                    _viewDashboard.PollLiveStateAsync();
+                }
             }
             if (_trayManager != null)
             {
@@ -1020,8 +1175,24 @@ namespace dekisugiwin.UI
         {
             if (disposing)
             {
+                if (_taskbarEventHooked)
+                {
+                    try { TaskbarTracker.RefreshRequested -= OnTaskbarRefreshRequested; } catch { }
+                    _taskbarEventHooked = false;
+                }
+                if (_powerEventsHooked)
+                {
+                    try { Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+                    try { Microsoft.Win32.SystemEvents.SessionEnding -= OnSessionEnding; } catch { }
+                    _powerEventsHooked = false;
+                }
+                if (_showEventWaitHandle != null)
+                {
+                    try { _showEventWaitHandle.Unregister(null); } catch { }
+                    _showEventWaitHandle = null;
+                }
                 if (_statusTimer != null) { try { _statusTimer.Stop(); _statusTimer.Dispose(); } catch { } }
-                if (_checkEventTimer != null) { try { _checkEventTimer.Stop(); _checkEventTimer.Dispose(); } catch { } }
+                if (_trayRefreshTimer != null) { try { _trayRefreshTimer.Stop(); _trayRefreshTimer.Dispose(); } catch { } }
                 if (_autoHealTimer != null) { try { _autoHealTimer.Stop(); _autoHealTimer.Dispose(); } catch { } }
                 if (_trayHealTimer != null) { try { _trayHealTimer.Stop(); _trayHealTimer.Dispose(); } catch { } }
                 if (_startupTrimTimer != null) { try { _startupTrimTimer.Stop(); _startupTrimTimer.Dispose(); } catch { } }

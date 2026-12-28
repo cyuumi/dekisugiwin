@@ -199,12 +199,20 @@ namespace dekisugiwin.UI.Views
             }
             if (ToggleAuto != null)
             {
-                try { SetToggleCheckedSilent(ToggleAuto, ref _suppressAutoChange, CoreLifecycleEngine.GetAutoStartStatus(true)); }
+                try
+                {
+                    SetToggleCheckedSilent(ToggleAuto, ref _suppressAutoChange, CoreLifecycleEngine.GetAutoStartStatus(true));
+                    _lastAutoStartPollUtc = DateTime.UtcNow;
+                }
                 catch { }
             }
             if (ToggleUwp != null && Environment.OSVersion.Version >= new Version(6, 2))
             {
-                try { SetToggleCheckedSilent(ToggleUwp, ref _suppressUwpChange, CoreLifecycleEngine.GetUwpExemptStatus()); }
+                try
+                {
+                    SetToggleCheckedSilent(ToggleUwp, ref _suppressUwpChange, CoreLifecycleEngine.GetUwpExemptStatus());
+                    _lastUwpPollUtc = DateTime.UtcNow;
+                }
                 catch { }
             }
         }
@@ -217,20 +225,33 @@ namespace dekisugiwin.UI.Views
             if (!this.Visible || Interlocked.CompareExchange(ref _livePollInFlight, 1, 0) != 0) return;
 
             bool checkUwp = (ToggleUwp != null && Environment.OSVersion.Version >= new Version(6, 2));
+            DateTime nowUtc = DateTime.UtcNow;
+            bool shouldPollAuto = (nowUtc - _lastAutoStartPollUtc).TotalSeconds >= 15.0;
+            bool shouldPollUwp = checkUwp && (nowUtc - _lastUwpPollUtc).TotalSeconds >= 6.0;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
-                    bool realAuto = CoreLifecycleEngine.GetAutoStartStatus(true);
-                    bool realUwp = checkUwp ? CoreLifecycleEngine.GetUwpExemptStatus() : false;
+                    bool realAuto = false;
+                    if (shouldPollAuto)
+                    {
+                        realAuto = CoreLifecycleEngine.GetAutoStartStatus(true);
+                        _lastAutoStartPollUtc = DateTime.UtcNow;
+                    }
+                    bool realUwp = false;
+                    if (shouldPollUwp)
+                    {
+                        realUwp = CoreLifecycleEngine.GetUwpExemptStatus();
+                        _lastUwpPollUtc = DateTime.UtcNow;
+                    }
                     bool realTun = CoreLifecycleEngine.GetRealTunStatus();
 
                     if (this.IsDisposed || !this.IsHandleCreated) return;
                     this.BeginInvoke((MethodInvoker)delegate
                     {
                         if (this.IsDisposed || !_uiInitialized || _isActionProcessing || BlockFilter.Instance.Block) return;
-                        SetToggleCheckedSilent(ToggleAuto, ref _suppressAutoChange, realAuto);
-                        if (checkUwp) SetToggleCheckedSilent(ToggleUwp, ref _suppressUwpChange, realUwp);
+                        if (shouldPollAuto) SetToggleCheckedSilent(ToggleAuto, ref _suppressAutoChange, realAuto);
+                        if (shouldPollUwp) SetToggleCheckedSilent(ToggleUwp, ref _suppressUwpChange, realUwp);
                         SetToggleCheckedSilent(ToggleTun, ref _suppressTunChange, realTun);
                     });
                 }
@@ -679,9 +700,19 @@ namespace dekisugiwin.UI.Views
 
         public void StopServiceSilent()
         {
+            string unusedErr;
+            StopServiceSilent(out unusedErr);
+        }
+
+        public bool StopServiceSilent(out string errorDetail)
+        {
+            errorDetail = "";
+            bool ok = true;
             try { CoreLifecycleEngine.SetSystemProxy(false); } catch { }
-            try { CoreLifecycleEngine.StopCoreProcess(); } catch { }
+            try { ok = CoreLifecycleEngine.TryStopCoreProcess(out errorDetail); }
+            catch (Exception ex) { ok = false; errorDetail = ex.Message; }
             try { ProxyPreloadHelper.ResetAllCache(); } catch { }
+            return ok;
         }
 
         public void StopService()
@@ -694,12 +725,24 @@ namespace dekisugiwin.UI.Views
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                StopServiceSilent();
+                string stopErr;
+                bool stopped = StopServiceSilent(out stopErr);
                 if (this.IsDisposed || !this.IsHandleCreated) return;
                 this.BeginInvoke((MethodInvoker)delegate
                 {
                     BtnGlobalStop.Enabled = true;
                     _isActionProcessing = false;
+                    if (!stopped)
+                    {
+                        CenterMsgBox.Show(
+                            this.FindForm(),
+                            "未能完全停止代理核心进程：\nFailed to fully stop proxy core:\n\n" +
+                            (string.IsNullOrEmpty(stopErr) ? "Core process did not confirm exit." : stopErr) +
+                            "\n\n请检查任务管理器中是否仍有残留的 clash-amd64.exe。",
+                            "停止警告 / Stop Warning",
+                            MsgBoxButtonsType.OK,
+                            MsgBoxIconType.Warning);
+                    }
                     UpdateCoreStatusUI();
                     if (ServiceStateChanged != null) ServiceStateChanged(this, EventArgs.Empty);
                 });
@@ -780,9 +823,9 @@ namespace dekisugiwin.UI.Views
         {
             if (_isActionProcessing) return;
 
-            Process[] clashProcs = Process.GetProcessesByName("clash-amd64");
-            Process coreProc = (clashProcs != null && clashProcs.Length > 0) ? clashProcs[0] : null;
-            bool running = (coreProc != null);
+            int ownCorePid;
+            long ownCoreWorkingSet;
+            bool running = CoreLifecycleEngine.TryGetOwnCoreMetrics(out ownCorePid, out ownCoreWorkingSet);
 
             if (running)
             {
@@ -848,20 +891,14 @@ namespace dekisugiwin.UI.Views
 
             string corePid = "--";
             string coreMem = "--";
-            if (coreProc != null)
+            if (running && ownCorePid > 0)
             {
-                try
+                corePid = ownCorePid.ToString();
+                if (ownCoreWorkingSet > 0)
                 {
-                    corePid = coreProc.Id.ToString();
-                    long cmb = (long)Math.Round(coreProc.WorkingSet64 / 1048576.0);
+                    long cmb = (long)Math.Round(ownCoreWorkingSet / 1048576.0);
                     coreMem = cmb + "MB";
                 }
-                catch {}
-            }
-
-            if (clashProcs != null)
-            {
-                foreach (var p in clashProcs) { try { p.Dispose(); } catch {} }
             }
 
             bool changed = (LblServiceStatus.ProxyPort != proxyPort) ||

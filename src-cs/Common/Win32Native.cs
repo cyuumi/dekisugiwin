@@ -365,11 +365,16 @@ public class TaskbarTracker : NativeWindow {
     private static bool s_eventsHooked = false;
     public static volatile bool TaskbarCreatedSignal = false;
     public static long LastEventUtcTicks = 0;
+    public static event EventHandler RefreshRequested;
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Auto)]
     private static extern int RegisterWindowMessage(string lpString);
     public static void SignalRefresh() {
         System.Threading.Interlocked.Exchange(ref LastEventUtcTicks, DateTime.UtcNow.Ticks);
         TaskbarCreatedSignal = true;
+        EventHandler handler = RefreshRequested;
+        if (handler != null) {
+            try { handler(null, EventArgs.Empty); } catch {}
+        }
     }
     private static void OnSystemDisplayChanged(object sender, EventArgs e) {
         SignalRefresh();

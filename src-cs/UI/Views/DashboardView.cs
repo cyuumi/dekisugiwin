@@ -186,6 +186,7 @@ namespace dekisugiwin.UI.Views
         public CrispyButton BtnGlobalStop;
 
         public event EventHandler ServiceStateChanged;
+        public bool IsActionProcessing { get { return _isActionProcessing; } }
 
         private bool _uiInitialized = false;
         private bool _isActionProcessing = false;
@@ -193,6 +194,8 @@ namespace dekisugiwin.UI.Views
         private bool _suppressTunChange = false;
         private bool _suppressAutoChange = false;
         private bool _suppressUwpChange = false;
+        private DateTime _lastAutoStartPollUtc = DateTime.MinValue;
+        private DateTime _lastUwpPollUtc = DateTime.MinValue;
 
         private const string PlaceholderMainUrl = "请输入主要地址 (Enter Main URL)";
         private const string PlaceholderBackUrl = "请输入备用地址 (Enter Back URL)";
@@ -329,15 +332,33 @@ namespace dekisugiwin.UI.Views
                     () =>
                     {
                         bool done = false;
+                        bool tunOk = true;
+                        bool realTun = enable;
+                        string tunErr = "";
                         ThreadPool.QueueUserWorkItem(_ =>
                         {
-                            try { CoreLifecycleEngine.HandleTunChange(enable); } catch { }
+                            try { tunOk = CoreLifecycleEngine.TryHandleTunChange(enable, out realTun, out tunErr); }
+                            catch (Exception ex)
+                            {
+                                tunOk = false;
+                                tunErr = ex.Message;
+                                try { realTun = CoreLifecycleEngine.GetRealTunStatus(); } catch { }
+                            }
                             finally { done = true; }
                         });
                         while (!done)
                         {
                             Thread.Sleep(25);
                             Application.DoEvents();
+                        }
+                        if (!tunOk && !string.IsNullOrEmpty(tunErr))
+                        {
+                            CenterMsgBox.Show(
+                                this.FindForm(),
+                                tunErr,
+                                "TUN 切换失败 / TUN Toggle Failed",
+                                MsgBoxButtonsType.OK,
+                                MsgBoxIconType.Warning);
                         }
                     },
                     () =>

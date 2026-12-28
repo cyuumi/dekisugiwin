@@ -578,6 +578,66 @@ public static class PreloadStressRunner
     $swLast = [bool]($mSlowSwitch.Invoke($null, @([double]12.0, [double]20000.0, [long]160000, [long]1000000, $false)))
     Assert-True "P0-6d: ShouldTriggerSlowSpeedSwitch honors warmup, threshold, 85% guard, and last-route guard" ((-not $swWarmup) -and $swSlow -and (-not $swFast) -and (-not $swNearEnd) -and (-not $swLast)) "w=$swWarmup s=$swSlow f=$swFast n=$swNearEnd l=$swLast"
 
+    # === R1-R5: Always-on infrastructure hardening regressions ===
+    # R1: IsCoreExitUnexpected
+    $mUnexp = $tCore.GetMethod("IsCoreExitUnexpected", $flags)
+    $r1a = [bool]($mUnexp.Invoke($null, @($true, $false, $false, $false, $false)))
+    $r1b = [bool]($mUnexp.Invoke($null, @($true, $false, $false, $false, $true)))
+    $r1c = [bool]($mUnexp.Invoke($null, @($true, $false, $true, $false, $false)))
+    $r1d = [bool]($mUnexp.Invoke($null, @($true, $false, $false, $true, $false)))
+    $r1e = [bool]($mUnexp.Invoke($null, @($false, $false, $false, $false, $false)))
+    Assert-True "R1: IsCoreExitUnexpected handles unexpected vs intentional/busy/exit/stopped" ($r1a -and (-not $r1b) -and (-not $r1c) -and (-not $r1d) -and (-not $r1e)) "a=$r1a b=$r1b c=$r1c d=$r1d e=$r1e"
+
+    # R2: EvaluateTunTransitionOutcome
+    $mTunOut = $tCore.GetMethod("EvaluateTunTransitionOutcome", $flags)
+    [object[]]$tOnOk = @($true, $true, [Nullable[bool]]$true, $true, "", $false, $false, "")
+    $r2a = [bool]($mTunOut.Invoke($null, $tOnOk)) -and ($tOnOk[5] -eq $true) -and ($tOnOk[6] -eq $false)
+    [object[]]$tOnFail = @($true, $true, [Nullable[bool]]$false, $true, "wintun err", $false, $false, "")
+    $r2b = (-not [bool]($mTunOut.Invoke($null, $tOnFail))) -and ($tOnFail[5] -eq $false) -and ($tOnFail[6] -eq $true) -and ($tOnFail[7] -match "wintun err")
+    [object[]]$tOffOk = @($false, $true, [Nullable[bool]]$false, $false, "", $false, $false, "")
+    $r2c = [bool]($mTunOut.Invoke($null, $tOffOk)) -and ($tOffOk[5] -eq $false) -and ($tOffOk[6] -eq $true)
+    [object[]]$tOffFail = @($false, $true, [Nullable[bool]]$true, $false, "", $false, $false, "")
+    $r2d = (-not [bool]($mTunOut.Invoke($null, $tOffFail))) -and ($tOffFail[5] -eq $true) -and ($tOffFail[6] -eq $false)
+    [object[]]$tCfgFail = @($true, $false, $null, $false, "disk readonly", $false, $false, "")
+    $r2e = (-not [bool]($mTunOut.Invoke($null, $tCfgFail))) -and ($tCfgFail[5] -eq $false) -and ($tCfgFail[6] -eq $false) -and ($tCfgFail[7] -match "disk readonly")
+    Assert-True "R2: EvaluateTunTransitionOutcome keeps system proxy on TUN enable failure and reports errors" ($r2a -and $r2b -and $r2c -and $r2d -and $r2e) "a=$r2a b=$r2b c=$r2c d=$r2d e=$r2e"
+
+    # R3: TryGetOwnCoreMetrics ignores other clash-amd64.exe outside BaseDir
+    $mOwnMetrics = $tCore.GetMethod("TryGetOwnCoreMetrics", $flags)
+    $origBase3 = $fBaseDir.GetValue($null)
+    try {
+        $fBaseDir.SetValue($null, (Join-Path $tmpRoot "nonexistent_core_dir"))
+        [object[]]$mArgs = @([int]0, [long]0)
+        $mRunning = [bool]($mOwnMetrics.Invoke($null, $mArgs))
+        Assert-True "R3: TryGetOwnCoreMetrics does not match unrelated clash-amd64.exe" ((-not $mRunning) -and ($mArgs[0] -eq 0) -and ($mArgs[1] -eq 0)) "run=$mRunning pid=$($mArgs[0]) ws=$($mArgs[1])"
+    } finally {
+        $fBaseDir.SetValue($null, $origBase3)
+    }
+
+    # R4: TaskbarTracker.RefreshRequested fires synchronously on SignalRefresh and unsubscribes cleanly
+    $tTracker = $asm.GetType("dekisugiwin.Common.TaskbarTracker", $true)
+    $script:trackerHitCount = 0
+    $evHandler = [EventHandler]{ $script:trackerHitCount++ }
+    $evInfo = $tTracker.GetEvent("RefreshRequested")
+    $evInfo.AddEventHandler($null, $evHandler)
+    $tTracker.GetMethod("SignalRefresh").Invoke($null, $null) | Out-Null
+    $evInfo.RemoveEventHandler($null, $evHandler)
+    $tTracker.GetMethod("SignalRefresh").Invoke($null, $null) | Out-Null
+    Assert-True "R4: TaskbarTracker.RefreshRequested fires on SignalRefresh and detaches cleanly" ($script:trackerHitCount -eq 1) "hits=$($script:trackerHitCount)"
+
+    # R5: ExecuteShutdownCleanupOnce order and idempotency
+    $mShutdownOnce = $tCore.GetMethod("ExecuteShutdownCleanupOnce", $flags)
+    $script:sdLog = New-Object System.Collections.Generic.List[string]
+    [Action]$actProxy = { $script:sdLog.Add("proxy") }
+    [Func[bool]]$fnRun = { $script:sdLog.Add("check"); return $true }
+    [Action]$actStop = { $script:sdLog.Add("stop") }
+    [object[]]$sdArgs1 = @([int]0, $actProxy, $fnRun, $actStop)
+    $sdFirst = [bool]($mShutdownOnce.Invoke($null, $sdArgs1))
+    [object[]]$sdArgs2 = @([int]$sdArgs1[0], $actProxy, $fnRun, $actStop)
+    $sdSecond = [bool]($mShutdownOnce.Invoke($null, $sdArgs2))
+    $sdOrder = ($script:sdLog.ToArray() -join ",")
+    Assert-True "R5: ExecuteShutdownCleanupOnce runs proxy->check->stop->proxy exactly once" ($sdFirst -and (-not $sdSecond) -and ($sdOrder -eq "proxy,check,stop,proxy")) "first=$sdFirst second=$sdSecond order=$sdOrder"
+
     # === P3-3: build_pure_cs.ps1 detects unlisted .cs file ===
     $dummyCs = Join-Path $RepoRoot "src-cs\Core\_TempUnlistedCheck.cs"
     $buildScript = Join-Path $RepoRoot "build_pure_cs.ps1"

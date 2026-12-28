@@ -648,38 +648,163 @@ namespace dekisugiwin.Core
         }
     }
 
-    public static void HandleTunChange(bool enable) {
+    internal static bool EvaluateTunTransitionOutcome(
+        bool targetEnable,
+        bool coreRunning,
+        bool? liveTunAfterApply,
+        bool configTunAfterApply,
+        string applyErr,
+        out bool actualTunEnabled,
+        out bool shouldEnableSystemProxy,
+        out string errorDetail)
+    {
+        errorDetail = "";
+        if (!coreRunning) {
+            actualTunEnabled = configTunAfterApply;
+            shouldEnableSystemProxy = false;
+            if (actualTunEnabled != targetEnable) {
+                errorDetail = !string.IsNullOrEmpty(applyErr)
+                    ? applyErr
+                    : (targetEnable
+                        ? "未能将 TUN 开启状态写入配置文件。\nFailed to write TUN enabled state into config file."
+                        : "未能将 TUN 关闭状态写入配置文件。\nFailed to write TUN disabled state into config file.");
+                return false;
+            }
+            return true;
+        }
+
+        actualTunEnabled = liveTunAfterApply.HasValue ? liveTunAfterApply.Value : configTunAfterApply;
+        shouldEnableSystemProxy = !actualTunEnabled;
+        if (actualTunEnabled != targetEnable) {
+            string baseMsg = targetEnable
+                ? "开启 TUN 模式未生效，已自动保持系统代理开启以避免断网。请检查是否以管理员权限运行、Wintun 驱动是否被安全软件拦截或存在网卡冲突。\nEnabling TUN mode did not take effect; system proxy was kept enabled to avoid losing connectivity."
+                : "关闭 TUN 模式未生效，当前内核仍处于 TUN 模式。\nDisabling TUN mode did not take effect; core is still in TUN mode.";
+            errorDetail = string.IsNullOrEmpty(applyErr) ? baseMsg : (baseMsg + "\n\n" + applyErr);
+            return false;
+        }
+        return true;
+    }
+
+    private static string WriteTunEnableToConfigs(bool enable) {
         var utf8NoBom = new UTF8Encoding(false);
+        var errs = new List<string>();
         try {
             if (File.Exists(ConfigPath)) {
                 string c = File.ReadAllText(ConfigPath, Encoding.UTF8);
                 c = UpdateYamlTunEnable(c, enable, SettingsPath);
                 File.WriteAllText(ConfigPath, c, utf8NoBom);
             }
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("WriteTunEnableToConfigs.Config", ex);
+            errs.Add(ex.Message);
+        }
         try {
             if (File.Exists(NativeConfigPath)) {
                 string c = File.ReadAllText(NativeConfigPath, Encoding.UTF8);
                 c = UpdateYamlTunEnable(c, enable, SettingsPath);
                 File.WriteAllText(NativeConfigPath, c, utf8NoBom);
             }
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("WriteTunEnableToConfigs.Native", ex);
+            errs.Add(ex.Message);
+        }
+        return errs.Count > 0 ? string.Join("\n", errs.ToArray()) : "";
+    }
+
+    public static bool TryHandleTunChange(bool enable, out bool actualTunEnabled, out string errorDetail) {
+        actualTunEnabled = IsTunEnabledInConfigFile();
+        errorDetail = "";
+        string writeErr = WriteTunEnableToConfigs(enable);
 
         if (IsCoreRunning()) {
-            SetSystemProxy(!enable);
+            int cPort = GetConfiguredControllerPort();
+            string cPortStr = cPort.ToString();
             string activeCfg = (GetRunMode() == "native" && File.Exists(NativeConfigPath)) ? NativeConfigPath : ConfigPath;
-            string reloadErr;
+            string reloadErr = "";
+            string applyErr = writeErr;
             if (!ReloadCoreConfig(activeCfg, out reloadErr, true)) {
                 AppLogger.Error("HandleTunChange.ReloadCoreConfig", reloadErr);
-                SetCoreTun(enable);
+                bool patched = CoreApiHelper.TryPatchTun(enable, cPortStr, 2500);
+                if (!patched) {
+                    applyErr = string.IsNullOrEmpty(reloadErr) ? "PATCH /configs tun failed" : reloadErr;
+                }
             }
+
+            bool? liveTun = null;
+            for (int i = 0; i < 5; i++) {
+                liveTun = QueryLiveTunState(cPort, 300);
+                if (liveTun.HasValue && liveTun.Value == enable) break;
+                Thread.Sleep(100);
+            }
+
+            bool shouldEnableSysProxy;
+            bool ok = EvaluateTunTransitionOutcome(
+                enable,
+                true,
+                liveTun,
+                IsTunEnabledInConfigFile(),
+                applyErr,
+                out actualTunEnabled,
+                out shouldEnableSysProxy,
+                out errorDetail);
+
+            if (!ok) {
+                WriteTunEnableToConfigs(actualTunEnabled);
+            }
+            SetSystemProxy(shouldEnableSysProxy);
+            FlushDns();
+            try { CoreApiHelper.CloseAllConnections(cPortStr); } catch {}
+            return ok;
         } else {
             SetSystemProxy(false);
+            bool unusedSysProxy;
+            bool ok = EvaluateTunTransitionOutcome(
+                enable,
+                false,
+                null,
+                IsTunEnabledInConfigFile(),
+                writeErr,
+                out actualTunEnabled,
+                out unusedSysProxy,
+                out errorDetail);
+            FlushDns();
+            return ok;
         }
-        FlushDns();
+    }
+
+    public static void HandleTunChange(bool enable) {
+        bool unusedActual;
+        string unusedErr;
+        TryHandleTunChange(enable, out unusedActual, out unusedErr);
+    }
+
+    public static void RecoverAfterSystemResume() {
         try {
-            CoreApiHelper.CloseAllConnections(GetConfiguredControllerPort().ToString());
-        } catch {}
+            if (!IsCoreRunning()) {
+                HealOrphanSystemProxy();
+                FlushDns();
+                return;
+            }
+            int cPort = GetConfiguredControllerPort();
+            string cPortStr = cPort.ToString();
+            FlushDns();
+            CoreApiHelper.CloseAllConnections(cPortStr, 1000);
+            bool expectTun = IsTunEnabledInConfigFile();
+            bool? liveTun = QueryLiveTunState(cPort, 600);
+            if (expectTun && liveTun.HasValue && !liveTun.Value) {
+                AppLogger.Error("PowerResume", "TUN dropped after system resume; attempting to re-enable.");
+                bool patched = CoreApiHelper.TryPatchTun(true, cPortStr, 2500);
+                if (patched) {
+                    SetSystemProxy(false);
+                } else {
+                    SetSystemProxy(true);
+                }
+            } else if (liveTun.HasValue) {
+                SetSystemProxy(!liveTun.Value);
+            }
+        } catch (Exception ex) {
+            AppLogger.Error("RecoverAfterSystemResume", ex);
+        }
     }
     }
 }

@@ -141,6 +141,9 @@ namespace dekisugiwin.Core
     private const uint STILL_ACTIVE = 259;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private static int _lastLaunchedCorePid = 0;
+    private static int _intentionalStopDepth = 0;
+    private static long _lastIntentionalStopUtcTicks = 0;
+    private static int _shutdownCleanupDone = 0;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, int dwProcessId);
@@ -649,10 +652,125 @@ namespace dekisugiwin.Core
         TryStopCoreProcess(out unusedDetail, skipDelayedDnsFlush);
     }
 
+    public static bool WasRecentIntentionalStop(int windowMs = 6000) {
+        if (Thread.VolatileRead(ref _intentionalStopDepth) > 0) return true;
+        long lastTicks = Interlocked.Read(ref _lastIntentionalStopUtcTicks);
+        if (lastTicks <= 0) return false;
+        double elapsedMs = (DateTime.UtcNow.Ticks - lastTicks) / 10000.0;
+        return elapsedMs >= 0 && elapsedMs <= windowMs;
+    }
+
+    internal static bool IsCoreExitUnexpected(
+        bool wasRunning,
+        bool isNowRunning,
+        bool isActionProcessing,
+        bool isExitingApp,
+        bool wasRecentIntentionalStop)
+    {
+        return wasRunning && !isNowRunning && !isActionProcessing && !isExitingApp && !wasRecentIntentionalStop;
+    }
+
+    public static bool TryGetOwnCoreMetrics(out int pid, out long workingSetBytes) {
+        pid = 0;
+        workingSetBytes = 0;
+        List<Process> procs = null;
+        try {
+            procs = FindOwnCoreProcesses();
+            bool running = (procs != null && procs.Count > 0);
+            lock (_checkLock) {
+                _lastCheckTime = DateTime.UtcNow;
+                _lastCheckResult = running;
+            }
+            if (running) {
+                Process first = procs[0];
+                try { pid = first.Id; } catch {}
+                try { workingSetBytes = first.WorkingSet64; } catch {}
+            }
+            return running;
+        } catch {
+            return false;
+        } finally {
+            if (procs != null) {
+                for (int i = 0; i < procs.Count; i++) {
+                    try { procs[i].Dispose(); } catch {}
+                }
+            }
+        }
+    }
+
+    internal static bool ExecuteShutdownCleanupOnce(
+        ref int guardFlag,
+        Action disableProxy,
+        Func<bool> isCoreRunning,
+        Action stopCoreFast)
+    {
+        if (Interlocked.Exchange(ref guardFlag, 1) != 0) return false;
+        if (disableProxy != null) { try { disableProxy(); } catch {} }
+        bool running = false;
+        if (isCoreRunning != null) { try { running = isCoreRunning(); } catch {} }
+        if (running && stopCoreFast != null) {
+            try { stopCoreFast(); } catch {}
+            if (disableProxy != null) { try { disableProxy(); } catch {} }
+        }
+        return true;
+    }
+
+    public static void ShutdownCleanupFast(int maxWaitMs = 1500) {
+        ExecuteShutdownCleanupOnce(
+            ref _shutdownCleanupDone,
+            () => SetSystemProxy(false),
+            () => IsCoreRunning(),
+            () => {
+                Interlocked.Increment(ref _intentionalStopDepth);
+                Interlocked.Exchange(ref _lastIntentionalStopUtcTicks, DateTime.UtcNow.Ticks);
+                List<Process> procs = null;
+                try {
+                    Stopwatch sw = Stopwatch.StartNew();
+                    procs = FindOwnCoreProcesses();
+                    if (procs != null && procs.Count > 0 && sw.ElapsedMilliseconds < maxWaitMs) {
+                        int cPort = GetConfiguredControllerPort();
+                        string cPortStr = cPort.ToString();
+                        bool? liveTun = QueryLiveTunState(cPort, 250);
+                        if (liveTun == true && sw.ElapsedMilliseconds < maxWaitMs) {
+                            CoreApiHelper.TryPatchTun(false, cPortStr, 400);
+                            CoreApiHelper.CloseAllConnections(cPortStr, 200);
+                            int rem = maxWaitMs - (int)sw.ElapsedMilliseconds;
+                            if (rem > 0) Thread.Sleep(Math.Min(120, rem));
+                        }
+                        for (int i = 0; i < procs.Count; i++) {
+                            int remaining = Math.Max(100, maxWaitMs - (int)sw.ElapsedMilliseconds);
+                            int firstWait = Math.Min(400, remaining);
+                            int retryWait = Math.Min(300, Math.Max(50, remaining - firstWait));
+                            bool unusedRetried;
+                            TerminateProcessWithConfirm(procs[i], firstWait, retryWait, out unusedRetried);
+                            try { procs[i].Dispose(); } catch {}
+                        }
+                        procs = null;
+                        lock (_checkLock) {
+                            _lastCheckTime = DateTime.MinValue;
+                            _lastCheckResult = false;
+                        }
+                    }
+                } catch (Exception ex) {
+                    AppLogger.Error("ShutdownCleanupFast", ex);
+                } finally {
+                    if (procs != null) {
+                        for (int i = 0; i < procs.Count; i++) {
+                            try { procs[i].Dispose(); } catch {}
+                        }
+                    }
+                    Interlocked.Exchange(ref _lastIntentionalStopUtcTicks, DateTime.UtcNow.Ticks);
+                    Interlocked.Decrement(ref _intentionalStopDepth);
+                }
+            });
+    }
+
     public static bool TryStopCoreProcess(out string errorDetail, bool skipDelayedDnsFlush = false) {
         errorDetail = "";
         bool allExited = true;
         List<Process> procs = null;
+        Interlocked.Increment(ref _intentionalStopDepth);
+        Interlocked.Exchange(ref _lastIntentionalStopUtcTicks, DateTime.UtcNow.Ticks);
         try {
             procs = FindOwnCoreProcesses();
             bool hadCoreRunning = (procs != null && procs.Count > 0);
@@ -747,6 +865,8 @@ namespace dekisugiwin.Core
                     try { procs[i].Dispose(); } catch {}
                 }
             }
+            Interlocked.Exchange(ref _lastIntentionalStopUtcTicks, DateTime.UtcNow.Ticks);
+            Interlocked.Decrement(ref _intentionalStopDepth);
         }
     }
 
