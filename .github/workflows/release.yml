@@ -6,7 +6,7 @@ on:
       version:
         description: 'Release tag to build & package (e.g. v1.0.0)'
         required: true
-        default: 'v1.0.3'
+        default: 'v1.0.4'
       mihomo_tag:
         description: 'Pinned stable Mihomo tag (default v1.19.34; set "latest" only when intentionally upgrading core)'
         required: false

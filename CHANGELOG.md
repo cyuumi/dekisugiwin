@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.4] - 2026-12-28
+
+### Fixed / 修复
+- **`Chain-Relay` 7 地区分源候选组全量对齐（`77b02bb`）**：[`YamlMergeEngine.cs`](src-cs/Core/YamlMergeEngine.cs) 补齐 `Main`/`Back`/`Extra` 对应 `TW`、`KR`、`Others` 的分源策略组候选，与下方全部 7 个汇总地区组（`HK / JP / SG / US / TW / KR / Others`）严格对齐。
+- **原生模式下左侧增强设置面板完整置灰禁用（`dc33285`）**：[`DashboardView.cs`](src-cs/UI/Views/DashboardView.cs) 与 [`GdiControls.cs`](src-cs/UI/Controls/GdiControls.cs) 在原生模式（`original.yaml`）下整块禁用并置灰左侧「增强模式设置」卡片并自动清除焦点，右侧「原生模式设置」继续保持可用以避免尚未下载 `original.yaml` 时的切换死锁；`ModernTextBox` 补齐莫兰迪禁用态自绘（消除圆角白边、原生浅灰补丁与 `&` 下划线问题），`SaveCustomSubscription` / `RestoreDefaultConfig` 补齐原生模式守卫。
+
+### Hardened & Optimized / 核心稳定性与低占用加固（`064dba2`）
+- **核心意外退出防断网自愈**：[`CoreLifecycleEngine.Process.cs`](src-cs/Core/CoreLifecycleEngine.Process.cs) 与 [`FormMain.cs`](src-cs/UI/FormMain.cs) 引入主动停核窗口判定（`WasRecentIntentionalStop` / `IsCoreExitUnexpected`），检测到核心意外崩溃或被杀软查杀后立即自动清理残留系统代理、刷新 DNS 并推送托盘警告气泡（区分为核心文件缺失被隔离或异常退出）。
+- **事件驱动与托盘后台降频**：[`Win32Native.cs`](src-cs/Common/Win32Native.cs) `TaskbarTracker` 新增 `RefreshRequested` 事件；[`FormMain.cs`](src-cs/UI/FormMain.cs) 彻底移除 250ms 常驻轮询定时器，单实例唤醒改用 `RegisterWaitForSingleObject` 事件驱动，托盘图标补刷改用按需一次性定时器；窗口隐藏至托盘时自动将状态轮询降频至 `5000ms` 并跳过不可见 UI 刷新；[`DashboardView.ConfigAndService.cs`](src-cs/UI/Views/DashboardView.ConfigAndService.cs) 降低计划任务 COM（`>= 15s`）与 UWP（`>= 6s`）后台轮询频率。
+- **TUN 切换失败自动保代理 & 停核失败告警**：[`CoreLifecycleEngine.Network.cs`](src-cs/Core/CoreLifecycleEngine.Network.cs) 新增 `TryHandleTunChange`（先切内核并回检真实 TUN 状态，失败自动回写配置并保持系统代理开启不断网，前端明确弹窗）；`StopService()` 改调 `TryStopCoreProcess` 并在未能确认退出时弹窗告警。
+- **休眠唤醒自愈 & 关机短超时幂等停核**：新增 `RecoverAfterSystemResume()`（监听 `SystemEvents.PowerModeChanged` 唤醒后刷 DNS、清滞留连接、检测并尝试重拉掉线 TUN）与 `ShutdownCleanupFast(1500)`（挂钩 `WindowsShutDown` 与 `SessionEnding`，幂等短超时关代理并优雅停核）。
+- **自有进程指标隔离**：新增 `TryGetOwnCoreMetrics`，仪表盘状态刷新统一复用按路径匹配的 `FindOwnCoreProcesses()`，避免误显其他同名 `clash-amd64.exe`。
+
+### Testing & CI / 自动化测试与 CI
+- [`tests/Test-OverridesAndNodes.ps1`](tests/Test-OverridesAndNodes.ps1) 更新 `C13d` 校验全部 7 个地区，`tests/Test-SecurityHardening.ps1` 新增 `R1`~`R5` 共 5 项基础设施可靠性断言，CI 自动化测试套件扩展至 **177 项断言**。
+
 ## [1.0.3] - 2026-12-25
 
 ### Changed & Fixed / 变更与修复
