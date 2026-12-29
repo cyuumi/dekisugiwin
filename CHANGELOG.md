@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.5] - 2026-12-29
+
+### Fixed / UI 优化
+- **锁定「自定义与链式节点管理」为固定尺寸对话框（`d756d63`）**：将 [`CustomNodesDialog.cs`](src-cs/UI/Dialogs/CustomNodesDialog.cs) 改为 `FormBorderStyle.FixedDialog`（`760×480`），移除最大化按钮并禁用节点卡片区横向滚动条，避免最大化拉伸变形与还原后残留横滚条。
+- **移除节点卡片角色胶囊冗余悬浮提示**：删除 [`CustomNodesDialog.cs`](src-cs/UI/Dialogs/CustomNodesDialog.cs) 中角色胶囊（`直连 Direct` / `前置 Entry` / `落地 Exit`）上的多行 ToolTip，避免遮挡下方「编辑 / 删除」按钮（保留卡片本体与启停开关提示）。
+
+### Chore / CI
+- **消除 GitHub Actions Node.js 20 弃用警告（`bf34988`）**：将 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 与 [`.github/workflows/release.yml`](.github/workflows/release.yml) 中的 `actions/checkout` 从 `@v4` 升级至 `@v7`（CI 零警告通过）。
+
 ## [1.0.4] - 2026-12-28
 
 ### Fixed / 修复
