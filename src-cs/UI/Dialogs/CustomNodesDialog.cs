@@ -1015,9 +1015,6 @@ namespace dekisugiwin.UI.Dialogs
                         }
                         cardTip.SetToolTip(card, tipText);
                         cardTip.SetToolTip(card.EnableToggleControl, "启用/停用该节点 / Enable or disable node");
-                        cardTip.SetToolTip(
-                            card.RolePillControl,
-                            "点击切换节点角色 / Click to switch role:\n• 直连 Direct：正常出站，不进 Chain-Relay\n• 前置 Entry：加入 Chain-Relay 作为前置候选\n• 落地 Exit：注入 dialer-proxy: Chain-Relay 走链式出口");
                         card.StateChanged += (s, e) => updateSummaries();
                         card.DeleteRequested += (s, e) =>
                         {
