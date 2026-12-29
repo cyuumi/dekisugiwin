@@ -680,13 +680,12 @@ namespace dekisugiwin.UI.Dialogs
                 dlg.AutoScaleMode = AutoScaleMode.None;
                 dlg.Text = "自定义与链式节点管理 / Custom & Chain Relay Nodes";
                 dlg.Font = fontBase;
-                dlg.FormBorderStyle = FormBorderStyle.Sizable;
-                dlg.MaximizeBox = true;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
                 dlg.MinimizeBox = false;
                 dlg.ShowInTaskbar = false;
                 dlg.BackColor = Theme.ColorBg;
                 dlg.ClientSize = new Size(760, 480);
-                dlg.MinimumSize = new Size(680, 440);
                 dlg.KeyPreview = true;
 
                 EventHandler applyTitleTheme = (s, e) =>
@@ -899,9 +898,13 @@ namespace dekisugiwin.UI.Dialogs
                 CompositedPanel pnlCards = new CompositedPanel
                 {
                     Dock = DockStyle.Fill,
-                    AutoScroll = true,
+                    AutoScroll = false,
                     BackColor = Theme.ColorBg
                 };
+                pnlCards.HorizontalScroll.Enabled = false;
+                pnlCards.HorizontalScroll.Visible = false;
+                pnlCards.HorizontalScroll.Maximum = 0;
+                pnlCards.AutoScroll = true;
 
                 // Dock order inside pnlBody: Fill first, then Top items bottom-up
                 pnlBody.Controls.Add(pnlCards);
