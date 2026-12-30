@@ -5,29 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Changed & Improved / 变更与优化
-- **更新日志弹窗富文本排版升级（对齐 `dekisugi` Linux 莫兰迪卡片样式）**：[`UpdateService.cs`](src-cs/Core/UpdateService.cs) 将纯文本 `TextBox` 升级为圆角莫兰迪卡片 + 无闪烁光标 `RichTextBox` Markdown 渲染器（支持酒红标题、加粗、等宽行内代码底色块、缩进双语子列表、悬挂缩进与行距排版），副标题同步显示当前架构标签，并自动隐藏底部 `Open-Source Build Provenance` 校验和表格。
-  - **Rich-text Morandi update changelog dialog**: Replaced the raw `TextBox` with a rounded Morandi card and caret-free `RichTextBox` Markdown renderer (burgundy headings, bold text, inline code pills, indented bilingual sub-bullets, `PARAFORMAT2` spacing & hanging indents), added the active host architecture to the subtitle, and automatically stripped trailing provenance checksum tables.
-
-### Testing / 自动化测试
-- [`tests/Test-SecurityHardening.ps1`](tests/Test-SecurityHardening.ps1) 新增 `P0-6h` 断言（验证更新日志 Markdown 解析、嵌套加粗代码、链接解包与底部校验和表格剥离），自动化测试套件扩展至 **187 项断言**。
-  - **Changelog parser unit tests (`P0-6h`)**: Added 4 regression assertions covering provenance stripping, inline Markdown link/bold/code tokenization, and nested block parsing (**187 assertions** total).
-
 ## [1.0.6] - 2026-12-30
 
 ### Added / 新增
 - **原生 Windows ARM64 发行包与跨架构自更新支持**：新增 `dekisugiwin-v1.0.6_arm64.zip`（AnyCPU 主面板 + 原生 `GOARCH=arm64` / PE `0xAA64` 内核，与 `x64` 标准版、`x64` 兼容版组成三全量包 + 全平台通用 `_panel.zip`）；采用 `_arm64.zip` 命名兼容老版本更新器不误选，并内置 `IsHostArm64()` / `DetectPeMachine()` 双向架构错配诊断与自更新路由。
   - **Native Windows ARM64 release & arch-aware updater**: Added `dekisugiwin-v1.0.6_arm64.zip` (AnyCPU panel + native `GOARCH=arm64` / PE `0xAA64` core alongside x64 Standard, x64 Compatible, and universal `_panel.zip`), keeping ASCII sort safety (`_arm64.zip` after `.zip`) for older updaters, plus `IsHostArm64()` / `DetectPeMachine()` mismatch diagnostics and ARM64-aware updater routing.
 
+### Changed & Improved / 变更与优化
+- **更新日志弹窗富文本排版升级（对齐 `dekisugi` Linux 莫兰迪卡片样式）**：[`UpdateService.cs`](src-cs/Core/UpdateService.cs) 将纯文本 `TextBox` 升级为圆角莫兰迪卡片 + 无闪烁光标 `RichTextBox` Markdown 渲染器（酒红标题、加粗、透明底莫兰迪酒红/梅灰 `Consolas` 等宽行内代码、缩进双语子列表、悬挂缩进与 `PARAFORMAT2` 行距排版），新增 `TryLoadFallbackAppIcon()` 确保弹窗标题栏始终显示 dekisugiwin 图标，副标题同步显示当前架构标签，并自动隐藏底部 `Open-Source Build Provenance` 校验和表格。
+  - **Rich-text Morandi update changelog dialog**: Replaced the raw `TextBox` with a rounded Morandi card and caret-free `RichTextBox` Markdown renderer (burgundy headings, bold text, clean transparent-background burgundy/plum monospace inline code, indented bilingual sub-bullets, `PARAFORMAT2` spacing & hanging indents), added `TryLoadFallbackAppIcon()` so the dialog title bar always displays the dekisugiwin icon, added the active host architecture to the subtitle, and automatically stripped trailing provenance checksum tables.
+
 ### Security & CI / 供应链校验加固
 - **移除 `expanded_assets` HTML 刮取，改用 GitHub API `assets[].digest` + 固化 SHA-256 锚点**：[`.github/scripts/Package-Release.ps1`](.github/scripts/Package-Release.ps1) 与 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 全面改走官方 Releases REST API 结构化 `digest` 字段，并对锁钉的 `Mihomo v1.19.34` 4 份官方包固化 SHA-256 信任锚点（Fail-Closed）；[`.github/workflows/release.yml`](.github/workflows/release.yml) 扩展至 8 资产发布，同步更新 [`README.md`](README.md) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
   - **Hardened supply-chain SHA-256 verification**: Replaced `expanded_assets` HTML scraping in `Package-Release.ps1` and `ci.yml` with official GitHub Releases API `assets[].digest` plus repository-pinned SHA-256 anchors for `Mihomo v1.19.34` (fail-closed), expanded `release.yml` to 8 assets, and updated `README.md` / `THIRD_PARTY_NOTICES.md`.
 
 ### Testing / 自动化测试
-- [`tests/Test-SecurityHardening.ps1`](tests/Test-SecurityHardening.ps1) 新增 `P0-6e`、`P0-6f`、`P0-6g`（多架构路由与 ASCII 排序保护、PE Machine 与错配提示、CI/打包脚本供应链卫生静态校验），自动化测试套件扩展至 **183 项断言**。
-  - **Multi-arch & supply-chain tests**: Added `P0-6e`–`P0-6g` covering multi-arch routing/ASCII sort safety, PE machine & mismatch messages, and CI/packager digest hygiene (**183 assertions** total).
+- [`tests/Test-SecurityHardening.ps1`](tests/Test-SecurityHardening.ps1) 新增 `P0-6e`~`P0-6h`（多架构路由与 ASCII 排序保护、PE Machine 与错配提示、CI/打包脚本供应链卫生静态校验、更新日志 Markdown 解析/链接解包与底部校验和表格剥离），自动化测试套件扩展至 **187 项断言**。
+  - **Multi-arch, supply-chain & changelog parser tests**: Added `P0-6e`–`P0-6h` covering multi-arch routing/ASCII sort safety, PE machine & mismatch messages, CI/packager digest hygiene, and changelog Markdown parsing/provenance stripping (**187 assertions** total).
 
 ## [1.0.5] - 2026-12-29
 

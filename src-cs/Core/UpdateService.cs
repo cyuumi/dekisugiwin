@@ -1170,6 +1170,44 @@ namespace dekisugiwin.Core
             return path;
         }
 
+        private static Icon TryLoadFallbackAppIcon()
+        {
+            string[] icoCandidates = new string[]
+            {
+                Path.Combine(CoreLifecycleEngine.BaseDir, "app_icon.ico"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app_icon.ico")
+            };
+            for (int i = 0; i < icoCandidates.Length; i++)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(icoCandidates[i]) && File.Exists(icoCandidates[i]))
+                    {
+                        return new Icon(icoCandidates[i]);
+                    }
+                }
+                catch { }
+            }
+            string[] exeCandidates = new string[]
+            {
+                typeof(UpdateService).Assembly.Location,
+                Application.ExecutablePath
+            };
+            for (int i = 0; i < exeCandidates.Length; i++)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(exeCandidates[i]) && File.Exists(exeCandidates[i]))
+                    {
+                        Icon assoc = Icon.ExtractAssociatedIcon(exeCandidates[i]);
+                        if (assoc != null) return assoc;
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
+
         private static void PopulateChangelogRichTextBox(ChangelogRichTextBox rtb, string rawNotes, Color cPanelBg)
         {
             Color cHeading = ColorTranslator.FromHtml("#923D4D");
@@ -1179,8 +1217,8 @@ namespace dekisugiwin.Core
             Color cBodyBold = ColorTranslator.FromHtml("#201C30");
             Color cSubBody = ColorTranslator.FromHtml("#586068");
             Color cSubBold = ColorTranslator.FromHtml("#383F47");
-            Color cCodeFg = ColorTranslator.FromHtml("#6E3342");
-            Color cCodeBg = ColorTranslator.FromHtml("#EAE5DA");
+            Color cCodeFg = ColorTranslator.FromHtml("#8B3647");
+            Color cSubCodeFg = ColorTranslator.FromHtml("#7C4854");
             Color cQuote = ColorTranslator.FromHtml("#6E747C");
 
             string codeFamily = DpiFont.HasFontFamily("Consolas") ? "Consolas" : "Courier New";
@@ -1190,10 +1228,10 @@ namespace dekisugiwin.Core
             using (Font fontBodyBold = DpiFont.Get("Microsoft YaHei UI", 8.8f, FontStyle.Bold))
             using (Font fontSubBody = DpiFont.Get("Microsoft YaHei UI", 8.2f, FontStyle.Regular))
             using (Font fontSubBold = DpiFont.Get("Microsoft YaHei UI", 8.2f, FontStyle.Bold))
-            using (Font fontCode = DpiFont.Get(codeFamily, 7.9f, FontStyle.Regular))
-            using (Font fontCodeBold = DpiFont.Get(codeFamily, 7.9f, FontStyle.Bold))
-            using (Font fontSubCode = DpiFont.Get(codeFamily, 7.5f, FontStyle.Regular))
-            using (Font fontSubCodeBold = DpiFont.Get(codeFamily, 7.5f, FontStyle.Bold))
+            using (Font fontCode = DpiFont.Get(codeFamily, 8.3f, FontStyle.Regular))
+            using (Font fontCodeBold = DpiFont.Get(codeFamily, 8.3f, FontStyle.Bold))
+            using (Font fontSubCode = DpiFont.Get(codeFamily, 7.9f, FontStyle.Regular))
+            using (Font fontSubCodeBold = DpiFont.Get(codeFamily, 7.9f, FontStyle.Bold))
             using (Font fontQuote = DpiFont.Get("Microsoft YaHei UI", 8.3f, FontStyle.Italic))
             {
                 rtb.Clear();
@@ -1266,14 +1304,14 @@ namespace dekisugiwin.Core
                             else if (run.Kind == "code")
                             {
                                 rtb.SelectionFont = isHeading ? fontHeading : codeFont;
-                                rtb.SelectionColor = cCodeFg;
-                                rtb.SelectionBackColor = cCodeBg;
+                                rtb.SelectionColor = isHeading ? cHeading : (isSub ? cSubCodeFg : cCodeFg);
+                                rtb.SelectionBackColor = cPanelBg;
                             }
                             else if (run.Kind == "bold_code")
                             {
                                 rtb.SelectionFont = isHeading ? fontHeading : boldCodeFont;
-                                rtb.SelectionColor = cCodeFg;
-                                rtb.SelectionBackColor = cCodeBg;
+                                rtb.SelectionColor = isHeading ? cHeading : (isSub ? cSubCodeFg : cCodeFg);
+                                rtb.SelectionBackColor = cPanelBg;
                             }
                             else
                             {
@@ -1305,13 +1343,13 @@ namespace dekisugiwin.Core
                         {
                             rtb.SelectionIndent = 18;
                             rtb.SelectionHangingIndent = 11;
-                            rtb.SetParagraphSpacing(0, 5, 105);
+                            rtb.SetParagraphSpacing(0, 6, 108);
                         }
                         else
                         {
                             rtb.SelectionIndent = 4;
                             rtb.SelectionHangingIndent = 12;
-                            rtb.SetParagraphSpacing(2, 2, 108);
+                            rtb.SetParagraphSpacing(2, 3, 112);
                         }
                     }
                     else if (isQuote)
@@ -1364,6 +1402,7 @@ namespace dekisugiwin.Core
 
             string archTag = Win32.IsHostArm64() ? "ARM64" : (ShouldPreferCompatiblePackage() ? "Compatible (v1)" : "Standard (AVX2)");
 
+            using (Icon ownedFallbackIcon = (owner != null && owner.Icon != null) ? null : TryLoadFallbackAppIcon())
             using (Form dlg = new Form())
             using (Font fontYahei = DpiFont.Get("Microsoft YaHei UI", 9f))
             using (Font fontTitle = DpiFont.Get("Microsoft YaHei UI", 11.5f, FontStyle.Bold))
@@ -1373,7 +1412,7 @@ namespace dekisugiwin.Core
             {
                 dlg.AutoScaleMode = AutoScaleMode.None;
                 dlg.Text = "发现新版本 / Update Available - dekisugiwin";
-                if (owner != null && owner.Icon != null) dlg.Icon = owner.Icon;
+                dlg.Icon = (owner != null && owner.Icon != null) ? owner.Icon : ownedFallbackIcon;
                 dlg.Font = fontYahei;
                 dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
                 dlg.MaximizeBox = false;
@@ -1591,6 +1630,7 @@ namespace dekisugiwin.Core
             Color cText = Theme.ColorText;
             Color cSub = Theme.ColorTextDisabled;
 
+            using (Icon ownedFallbackIcon = (owner != null && owner.Icon != null) ? null : TryLoadFallbackAppIcon())
             using (Form progDlg = new Form())
             using (Font fontYahei = DpiFont.Get("Microsoft YaHei UI", 9f))
             using (Font fontStatus = DpiFont.Get("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
@@ -1602,7 +1642,7 @@ namespace dekisugiwin.Core
                 progDlg.Text = isPanelOnly
                     ? "快速更新面板 / Updating Panel..."
                     : "正在更新 / Updating...";
-                if (owner != null && owner.Icon != null) progDlg.Icon = owner.Icon;
+                progDlg.Icon = (owner != null && owner.Icon != null) ? owner.Icon : ownedFallbackIcon;
                 progDlg.Font = fontYahei;
                 progDlg.FormBorderStyle = FormBorderStyle.FixedDialog;
                 progDlg.MaximizeBox = false;
