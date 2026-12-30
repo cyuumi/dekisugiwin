@@ -8,6 +8,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -40,6 +41,19 @@ namespace dekisugiwin.Core
         StandardX64 = 0,
         CompatibleX64 = 1,
         Arm64 = 2
+    }
+
+    public sealed class ChangelogInlineRun
+    {
+        public string Kind { get; set; }
+        public string Text { get; set; }
+    }
+
+    public sealed class ChangelogBlock
+    {
+        public string Type { get; set; }
+        public int Level { get; set; }
+        public List<ChangelogInlineRun> Runs { get; set; }
     }
 
     public class UpdateCheckResult
@@ -937,6 +951,390 @@ namespace dekisugiwin.Core
             }
         }
 
+        private static readonly Regex ProvenanceSplitRx = new Regex(
+            @"(?:(?:^|\n)[ \t]*---+[ \t]*\n+[ \t\n]*|(?<=\n)|^)#{1,6}[ \t]*Open-Source Build Provenance\b[\s\S]*$",
+            RegexOptions.IgnoreCase);
+        private static readonly Regex MdLinkRx = new Regex(@"\[([^\[\]]+)\]\([^)\s]+(?:\s+""[^""]*"")?\)");
+        private static readonly Regex MdInlineRx = new Regex(@"\*\*(.+?)\*\*|`([^`]+)`");
+        private static readonly Regex MdCodeRx = new Regex(@"`([^`]+)`");
+        private static readonly Regex MdHeadingRx = new Regex(@"^#{1,6}[ \t]+(.*)$");
+        private static readonly Regex MdBulletRx = new Regex(@"^([ \t]*)[-*•][ \t]+(.*)$");
+        private static readonly Regex MdQuoteRx = new Regex(@"^>[ \t]?(.*)$");
+
+        public static string ExtractDisplayChangelog(string rawNotes)
+        {
+            string text = (rawNotes ?? "").Replace("\r\n", "\n").Replace("\r", "\n");
+            text = ProvenanceSplitRx.Replace(text, "").Trim();
+            if (string.IsNullOrEmpty(text))
+            {
+                return "- 问题修复与稳定性提升 / Bug fixes and stability improvements.";
+            }
+            return text;
+        }
+
+        public static List<ChangelogInlineRun> ParseChangelogInline(string text)
+        {
+            string cleaned = MdLinkRx.Replace(text ?? "", "$1");
+            var runs = new List<ChangelogInlineRun>();
+            int pos = 0;
+            MatchCollection matches = MdInlineRx.Matches(cleaned);
+            for (int i = 0; i < matches.Count; i++)
+            {
+                Match m = matches[i];
+                if (m.Index > pos)
+                {
+                    runs.Add(new ChangelogInlineRun { Kind = "text", Text = cleaned.Substring(pos, m.Index - pos) });
+                }
+                if (m.Groups[1].Success)
+                {
+                    string inner = m.Groups[1].Value;
+                    int ipos = 0;
+                    MatchCollection codeMatches = MdCodeRx.Matches(inner);
+                    for (int j = 0; j < codeMatches.Count; j++)
+                    {
+                        Match cm = codeMatches[j];
+                        if (cm.Index > ipos)
+                        {
+                            runs.Add(new ChangelogInlineRun { Kind = "bold", Text = inner.Substring(ipos, cm.Index - ipos) });
+                        }
+                        runs.Add(new ChangelogInlineRun { Kind = "bold_code", Text = cm.Groups[1].Value });
+                        ipos = cm.Index + cm.Length;
+                    }
+                    if (ipos < inner.Length)
+                    {
+                        runs.Add(new ChangelogInlineRun { Kind = "bold", Text = inner.Substring(ipos) });
+                    }
+                }
+                else
+                {
+                    runs.Add(new ChangelogInlineRun { Kind = "code", Text = m.Groups[2].Value });
+                }
+                pos = m.Index + m.Length;
+            }
+            if (pos < cleaned.Length)
+            {
+                runs.Add(new ChangelogInlineRun { Kind = "text", Text = cleaned.Substring(pos) });
+            }
+            return runs;
+        }
+
+        public static List<ChangelogBlock> ParseChangelogBlocks(string rawNotes)
+        {
+            string text = ExtractDisplayChangelog(rawNotes);
+            var blocks = new List<ChangelogBlock>();
+            string[] lines = text.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string rawLine = lines[i];
+                string trimmed = rawLine.Trim();
+                if (trimmed.Length == 0)
+                {
+                    if (blocks.Count > 0 && blocks[blocks.Count - 1].Type != "blank")
+                    {
+                        blocks.Add(new ChangelogBlock { Type = "blank", Level = 0, Runs = new List<ChangelogInlineRun>() });
+                    }
+                    continue;
+                }
+                Match hm = MdHeadingRx.Match(trimmed);
+                if (hm.Success)
+                {
+                    int level = 0;
+                    while (level < trimmed.Length && trimmed[level] == '#') level++;
+                    blocks.Add(new ChangelogBlock { Type = "heading", Level = level, Runs = ParseChangelogInline(hm.Groups[1].Value.Trim()) });
+                    continue;
+                }
+                Match bm = MdBulletRx.Match(rawLine);
+                if (bm.Success)
+                {
+                    int indentLen = bm.Groups[1].Value.Replace("\t", "  ").Length;
+                    int level = indentLen >= 2 ? 1 : 0;
+                    blocks.Add(new ChangelogBlock { Type = "bullet", Level = level, Runs = ParseChangelogInline(bm.Groups[2].Value.Trim()) });
+                    continue;
+                }
+                Match qm = MdQuoteRx.Match(rawLine.TrimStart());
+                if (qm.Success)
+                {
+                    blocks.Add(new ChangelogBlock { Type = "quote", Level = 0, Runs = ParseChangelogInline(qm.Groups[1].Value.Trim()) });
+                    continue;
+                }
+                blocks.Add(new ChangelogBlock { Type = "paragraph", Level = 0, Runs = ParseChangelogInline(trimmed) });
+            }
+            while (blocks.Count > 0 && blocks[blocks.Count - 1].Type == "blank")
+            {
+                blocks.RemoveAt(blocks.Count - 1);
+            }
+            return blocks;
+        }
+
+        private sealed class ChangelogRichTextBox : RichTextBox
+        {
+            private const int EM_SETPARAFORMAT = 0x0447;
+            private const uint PFM_SPACEBEFORE = 0x00000040u;
+            private const uint PFM_SPACEAFTER = 0x00000080u;
+            private const uint PFM_LINESPACING = 0x00000100u;
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct PARAFORMAT2
+            {
+                public int cbSize;
+                public uint dwMask;
+                public short wNumbering;
+                public short wReserved;
+                public int dxStartIndent;
+                public int dxRightIndent;
+                public int dxOffset;
+                public short wAlignment;
+                public short cTabCount;
+                [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+                public int[] rgxTabs;
+                public int dySpaceBefore;
+                public int dySpaceAfter;
+                public int dyLineSpacing;
+                public short sStyle;
+                public byte bLineSpacingRule;
+                public byte bOutlineLevel;
+                public short wShadingWeight;
+                public short wShadingStyle;
+                public short wNumberingStart;
+                public short wNumberingStyle;
+                public short wNumberingTab;
+                public short wBorderSpace;
+                public short wBorderWidth;
+                public short wBorders;
+            }
+
+            [DllImport("user32.dll")]
+            private static extern bool HideCaret(IntPtr hWnd);
+
+            [DllImport("user32.dll", CharSet = CharSet.Auto)]
+            private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref PARAFORMAT2 lParam);
+
+            public ChangelogRichTextBox()
+            {
+                this.ReadOnly = true;
+                this.TabStop = false;
+                this.BorderStyle = BorderStyle.None;
+                this.DetectUrls = false;
+                this.WordWrap = true;
+                this.ScrollBars = RichTextBoxScrollBars.Vertical;
+                this.HideSelection = true;
+                this.Cursor = Cursors.Arrow;
+            }
+
+            public void SetParagraphSpacing(int spaceBeforePt, int spaceAfterPt, int lineSpacingMultiplePct)
+            {
+                if (!this.IsHandleCreated) return;
+                try
+                {
+                    var pf = new PARAFORMAT2();
+                    pf.cbSize = Marshal.SizeOf(typeof(PARAFORMAT2));
+                    pf.rgxTabs = new int[32];
+                    pf.dwMask = PFM_SPACEBEFORE | PFM_SPACEAFTER | PFM_LINESPACING;
+                    pf.dySpaceBefore = spaceBeforePt * 20;
+                    pf.dySpaceAfter = spaceAfterPt * 20;
+                    pf.bLineSpacingRule = 5;
+                    pf.dyLineSpacing = Math.Max(20, (20 * lineSpacingMultiplePct) / 100);
+                    SendMessage(this.Handle, EM_SETPARAFORMAT, IntPtr.Zero, ref pf);
+                }
+                catch { }
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                base.WndProc(ref m);
+                if (m.Msg == 0x0007 || m.Msg == 0x0201 || m.Msg == 0x0202 || m.Msg == 0x000F)
+                {
+                    try
+                    {
+                        if (this.IsHandleCreated && this.Handle != IntPtr.Zero)
+                        {
+                            HideCaret(this.Handle);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private static GraphicsPath CreateDialogRoundedRect(RectangleF r, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            float d = radius * 2f;
+            if (d > r.Width) d = r.Width;
+            if (d > r.Height) d = r.Height;
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static void PopulateChangelogRichTextBox(ChangelogRichTextBox rtb, string rawNotes, Color cPanelBg)
+        {
+            Color cHeading = ColorTranslator.FromHtml("#923D4D");
+            Color cBulletMark0 = ColorTranslator.FromHtml("#923D4D");
+            Color cBulletMark1 = ColorTranslator.FromHtml("#B06A78");
+            Color cBody = ColorTranslator.FromHtml("#2C3238");
+            Color cBodyBold = ColorTranslator.FromHtml("#201C30");
+            Color cSubBody = ColorTranslator.FromHtml("#586068");
+            Color cSubBold = ColorTranslator.FromHtml("#383F47");
+            Color cCodeFg = ColorTranslator.FromHtml("#6E3342");
+            Color cCodeBg = ColorTranslator.FromHtml("#EAE5DA");
+            Color cQuote = ColorTranslator.FromHtml("#6E747C");
+
+            string codeFamily = DpiFont.HasFontFamily("Consolas") ? "Consolas" : "Courier New";
+
+            using (Font fontHeading = DpiFont.Get("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
+            using (Font fontBody = DpiFont.Get("Microsoft YaHei UI", 8.8f, FontStyle.Regular))
+            using (Font fontBodyBold = DpiFont.Get("Microsoft YaHei UI", 8.8f, FontStyle.Bold))
+            using (Font fontSubBody = DpiFont.Get("Microsoft YaHei UI", 8.2f, FontStyle.Regular))
+            using (Font fontSubBold = DpiFont.Get("Microsoft YaHei UI", 8.2f, FontStyle.Bold))
+            using (Font fontCode = DpiFont.Get(codeFamily, 7.9f, FontStyle.Regular))
+            using (Font fontCodeBold = DpiFont.Get(codeFamily, 7.9f, FontStyle.Bold))
+            using (Font fontSubCode = DpiFont.Get(codeFamily, 7.5f, FontStyle.Regular))
+            using (Font fontSubCodeBold = DpiFont.Get(codeFamily, 7.5f, FontStyle.Bold))
+            using (Font fontQuote = DpiFont.Get("Microsoft YaHei UI", 8.3f, FontStyle.Italic))
+            {
+                rtb.Clear();
+                List<ChangelogBlock> blocks = ParseChangelogBlocks(rawNotes);
+                bool seenHeading = false;
+                bool renderedAny = false;
+
+                for (int i = 0; i < blocks.Count; i++)
+                {
+                    ChangelogBlock blk = blocks[i];
+                    if (blk.Type == "blank")
+                    {
+                        if (i + 1 < blocks.Count && blocks[i + 1].Type == "heading") continue;
+                        if (renderedAny)
+                        {
+                            rtb.Select(rtb.TextLength, 0);
+                            rtb.SelectionFont = fontSubBody;
+                            rtb.SelectionColor = cBody;
+                            rtb.SelectionBackColor = cPanelBg;
+                            rtb.SelectedText = "\n";
+                            rtb.SetParagraphSpacing(0, 2, 100);
+                        }
+                        continue;
+                    }
+
+                    if (renderedAny)
+                    {
+                        rtb.Select(rtb.TextLength, 0);
+                        rtb.SelectionFont = fontBody;
+                        rtb.SelectionColor = cBody;
+                        rtb.SelectionBackColor = cPanelBg;
+                        rtb.SelectedText = "\n";
+                    }
+
+                    int blockStart = rtb.TextLength;
+                    bool isHeading = (blk.Type == "heading");
+                    bool isBullet = (blk.Type == "bullet");
+                    bool isSub = (isBullet && blk.Level >= 1);
+                    bool isQuote = (blk.Type == "quote");
+
+                    Font baseFont = isHeading ? fontHeading : (isQuote ? fontQuote : (isSub ? fontSubBody : fontBody));
+                    Font boldFont = isHeading ? fontHeading : (isSub ? fontSubBold : fontBodyBold);
+                    Font codeFont = isSub ? fontSubCode : fontCode;
+                    Font boldCodeFont = isSub ? fontSubCodeBold : fontCodeBold;
+                    Color baseColor = isHeading ? cHeading : (isQuote ? cQuote : (isSub ? cSubBody : cBody));
+                    Color boldColor = isHeading ? cHeading : (isSub ? cSubBold : cBodyBold);
+
+                    if (isBullet)
+                    {
+                        rtb.Select(rtb.TextLength, 0);
+                        rtb.SelectionFont = isSub ? fontSubBold : fontBodyBold;
+                        rtb.SelectionColor = isSub ? cBulletMark1 : cBulletMark0;
+                        rtb.SelectionBackColor = cPanelBg;
+                        rtb.SelectedText = isSub ? "◦ " : "• ";
+                    }
+
+                    if (blk.Runs != null)
+                    {
+                        for (int r = 0; r < blk.Runs.Count; r++)
+                        {
+                            ChangelogInlineRun run = blk.Runs[r];
+                            if (string.IsNullOrEmpty(run.Text)) continue;
+                            rtb.Select(rtb.TextLength, 0);
+                            if (run.Kind == "bold")
+                            {
+                                rtb.SelectionFont = boldFont;
+                                rtb.SelectionColor = boldColor;
+                                rtb.SelectionBackColor = cPanelBg;
+                            }
+                            else if (run.Kind == "code")
+                            {
+                                rtb.SelectionFont = isHeading ? fontHeading : codeFont;
+                                rtb.SelectionColor = cCodeFg;
+                                rtb.SelectionBackColor = cCodeBg;
+                            }
+                            else if (run.Kind == "bold_code")
+                            {
+                                rtb.SelectionFont = isHeading ? fontHeading : boldCodeFont;
+                                rtb.SelectionColor = cCodeFg;
+                                rtb.SelectionBackColor = cCodeBg;
+                            }
+                            else
+                            {
+                                rtb.SelectionFont = baseFont;
+                                rtb.SelectionColor = baseColor;
+                                rtb.SelectionBackColor = cPanelBg;
+                            }
+                            rtb.SelectedText = run.Text;
+                        }
+                    }
+
+                    // Ensure trailing background color never bleeds
+                    rtb.Select(rtb.TextLength, 0);
+                    rtb.SelectionBackColor = cPanelBg;
+
+                    int blockLen = rtb.TextLength - blockStart;
+                    rtb.Select(blockStart, Math.Max(0, blockLen));
+                    rtb.SelectionRightIndent = 12;
+                    if (isHeading)
+                    {
+                        rtb.SelectionIndent = 0;
+                        rtb.SelectionHangingIndent = 0;
+                        rtb.SetParagraphSpacing(seenHeading ? 9 : 0, 3, 108);
+                        seenHeading = true;
+                    }
+                    else if (isBullet)
+                    {
+                        if (isSub)
+                        {
+                            rtb.SelectionIndent = 18;
+                            rtb.SelectionHangingIndent = 11;
+                            rtb.SetParagraphSpacing(0, 5, 105);
+                        }
+                        else
+                        {
+                            rtb.SelectionIndent = 4;
+                            rtb.SelectionHangingIndent = 12;
+                            rtb.SetParagraphSpacing(2, 2, 108);
+                        }
+                    }
+                    else if (isQuote)
+                    {
+                        rtb.SelectionIndent = 12;
+                        rtb.SelectionHangingIndent = 0;
+                        rtb.SetParagraphSpacing(2, 4, 106);
+                    }
+                    else
+                    {
+                        rtb.SelectionIndent = 0;
+                        rtb.SelectionHangingIndent = 0;
+                        rtb.SetParagraphSpacing(2, 3, 108);
+                    }
+
+                    renderedAny = true;
+                }
+
+                rtb.Select(0, 0);
+                rtb.ScrollToCaret();
+            }
+        }
+
         public static bool ShowChangelogDialog(Form owner, string latestVersion, string changelog)
         {
             var dummy = new UpdateCheckResult
@@ -964,6 +1362,8 @@ namespace dekisugiwin.Core
             Color cText = Theme.ColorText;
             Color cSub = Theme.ColorTextDisabled;
 
+            string archTag = Win32.IsHostArm64() ? "ARM64" : (ShouldPreferCompatiblePackage() ? "Compatible (v1)" : "Standard (AVX2)");
+
             using (Form dlg = new Form())
             using (Font fontYahei = DpiFont.Get("Microsoft YaHei UI", 9f))
             using (Font fontTitle = DpiFont.Get("Microsoft YaHei UI", 11.5f, FontStyle.Bold))
@@ -981,7 +1381,7 @@ namespace dekisugiwin.Core
                 dlg.ShowInTaskbar = false;
                 dlg.TopMost = false;
                 dlg.BackColor = cBg;
-                dlg.ClientSize = new Size(460, showModeSwitch ? 462 : 420);
+                dlg.ClientSize = new Size(520, showModeSwitch ? 506 : 464);
                 dlg.KeyPreview = true;
 
                 EventHandler applyTheme = (s, e) =>
@@ -1038,7 +1438,7 @@ namespace dekisugiwin.Core
 
                 Label lblSub = new Label
                 {
-                    Text = "当前版本 / Installed: " + CurrentVersion + "  ·  建议更新 / Recommended",
+                    Text = "当前版本 / Installed: " + CurrentVersion + "  ·  " + archTag,
                     Font = fontSub,
                     ForeColor = cSub,
                     Location = new Point(73, 44),
@@ -1059,7 +1459,7 @@ namespace dekisugiwin.Core
                     Text = "⏳ 稍后\nRemind later",
                     DialogResult = DialogResult.Cancel,
                     Size = new Size(130, 38),
-                    Location = new Point(142, 11),
+                    Location = new Point(192, 11),
                     BorderRadius = 8,
                     LargeIconDualRow = true,
                     IconBoxed = true,
@@ -1076,7 +1476,7 @@ namespace dekisugiwin.Core
                     Text = "\u26A1 立即更新\nUpdate & Restart",
                     DialogResult = DialogResult.OK,
                     Size = new Size(168, 38),
-                    Location = new Point(282, 11),
+                    Location = new Point(332, 11),
                     BorderRadius = 8,
                     LargeIconDualRow = true,
                     IconBoxed = true,
@@ -1102,38 +1502,34 @@ namespace dekisugiwin.Core
                 Panel cardPanel = new Panel
                 {
                     Location = new Point(20, 108),
-                    Size = new Size(420, 236),
-                    BackColor = cPanelBg
+                    Size = new Size(480, 276),
+                    BackColor = cBg
                 };
                 cardPanel.Paint += (s, e) =>
                 {
                     e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    RectangleF cardRect = new RectangleF(0.6f, 0.6f, cardPanel.Width - 2.2f, cardPanel.Height - 2.2f);
+                    using (GraphicsPath path = CreateDialogRoundedRect(cardRect, 8f))
+                    using (SolidBrush bgBrush = new SolidBrush(cPanelBg))
                     using (Pen p = new Pen(cBorder, 1.2f))
                     {
-                        e.Graphics.DrawRectangle(p, new Rectangle(0, 0, cardPanel.Width - 1, cardPanel.Height - 1));
+                        e.Graphics.FillPath(bgBrush, path);
+                        e.Graphics.DrawPath(p, path);
                     }
                 };
 
-                string logText = string.IsNullOrWhiteSpace(changelog)
-                    ? "• 问题修复与稳定性提升 / Bug fixes and stability improvements."
-                    : changelog.Trim();
-                logText = Regex.Replace(logText, @"\r?\n", "\r\n");
-
-                TextBox tbLog = new TextBox
+                ChangelogRichTextBox rtbLog = new ChangelogRichTextBox
                 {
-                    Multiline = true,
-                    ReadOnly = true,
-                    ScrollBars = ScrollBars.Vertical,
-                    Location = new Point(8, 8),
-                    Size = new Size(404, 220),
+                    Location = new Point(12, 8),
+                    Size = new Size(456, 260),
                     BackColor = cPanelBg,
                     ForeColor = cText,
-                    Font = fontYahei,
-                    BorderStyle = BorderStyle.None,
-                    Text = logText
+                    Font = fontYahei
                 };
-                cardPanel.Controls.Add(tbLog);
+                cardPanel.Controls.Add(rtbLog);
                 dlg.Controls.Add(cardPanel);
+                rtbLog.CreateControl();
+                PopulateChangelogRichTextBox(rtbLog, changelog, cPanelBg);
 
                 UpdateModeSwitch modeSwitch = null;
                 if (showModeSwitch)
@@ -1148,14 +1544,20 @@ namespace dekisugiwin.Core
                         : ("📦 全量更新 (" + fSize + " · 含内核)");
                     modeSwitch = new UpdateModeSwitch(leftLabel, rightLabel)
                     {
-                        Location = new Point(20, 356),
-                        Size = new Size(420, 32)
+                        Location = new Point(20, 396),
+                        Size = new Size(480, 32)
                     };
                     dlg.Controls.Add(modeSwitch);
                 }
 
                 dlg.AcceptButton = btnUpdate;
                 dlg.CancelButton = btnLater;
+                dlg.Shown += (s, e) =>
+                {
+                    rtbLog.Select(0, 0);
+                    rtbLog.ScrollToCaret();
+                    btnUpdate.Focus();
+                };
                 dlg.KeyDown += (s, e) =>
                 {
                     if (e.KeyCode == Keys.Escape)

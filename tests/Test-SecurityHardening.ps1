@@ -654,6 +654,26 @@ public static class PreloadStressRunner
                  $pkgTxt.Contains("cd6738d4648cc1a5f48049a1343b697ab510889d648f045c5c780fc1ab443a79")
     Assert-True "P0-6g: CI & Package-Release.ps1 use API digests + pinned v1.19.34 SHA-256 (no expanded_assets)" $hygieneOk
 
+    # P0-6h: Changelog Markdown parser & provenance stripping
+    $mExtCl = $tUpdSvc.GetMethod("ExtractDisplayChangelog", $flags)
+    $mParIn = $tUpdSvc.GetMethod("ParseChangelogInline", $flags)
+    $mParBk = $tUpdSvc.GetMethod("ParseChangelogBlocks", $flags)
+    Assert-True "P0-6h: changelog parser methods exist" ($mExtCl -ne $null -and $mParIn -ne $null -and $mParBk -ne $null)
+
+    $sampleWithProv = "### Added / 新增`r`n- **ARM64** 支持`r`n`r`n---`r`n`r`n### Open-Source Build Provenance & Checksums`r`n| a | b |"
+    $strippedCl = [string]($mExtCl.Invoke($null, @($sampleWithProv)))
+    $emptyCl = [string]($mExtCl.Invoke($null, @("   ")))
+    Assert-True "P0-6h: ExtractDisplayChangelog strips provenance table and falls back on empty" ($strippedCl.Contains("ARM64") -and (-not $strippedCl.Contains("Provenance")) -and (-not $strippedCl.Contains("---")) -and ($emptyCl -match 'Bug fixes')) "got='$strippedCl' empty='$emptyCl'"
+
+    $inlineRuns = $mParIn.Invoke($null, @('[`UpdateService.cs`](src-cs/Core/UpdateService.cs) **ARM64 (`_arm64.zip`)** done'))
+    $inlineKinds = ($inlineRuns | ForEach-Object { $_.Kind + ":" + $_.Text }) -join "|"
+    Assert-True "P0-6h: ParseChangelogInline unwraps links and tokenizes bold/code/bold_code" ($inlineKinds -eq "code:UpdateService.cs|text: |bold:ARM64 (|bold_code:_arm64.zip|bold:)|text: done") "got=$inlineKinds"
+
+    $sampleBlocks = "### Added / 新增`n`n`n- 中文主条目`n  - English sub bullet`n`n> quote line`n`nparagraph line`n`n"
+    $parsedBlocks = $mParBk.Invoke($null, @($sampleBlocks))
+    $blockSig = ($parsedBlocks | ForEach-Object { $_.Type + ":" + $_.Level }) -join ","
+    Assert-True "P0-6h: ParseChangelogBlocks classifies headings, nested bullets, quotes, paragraphs, and trims blanks" ($blockSig -eq "heading:3,blank:0,bullet:0,bullet:1,blank:0,quote:0,blank:0,paragraph:0") "got=$blockSig"
+
     # === R1-R5: Always-on infrastructure hardening regressions ===
     # R1: IsCoreExitUnexpected
     $mUnexp = $tCore.GetMethod("IsCoreExitUnexpected", $flags)
