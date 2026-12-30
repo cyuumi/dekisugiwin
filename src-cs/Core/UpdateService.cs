@@ -35,11 +35,19 @@ namespace dekisugiwin.Core
         public bool ForceDirect { get; set; }
     }
 
+    public enum ReleaseArchVariant
+    {
+        StandardX64 = 0,
+        CompatibleX64 = 1,
+        Arm64 = 2
+    }
+
     public class UpdateCheckResult
     {
         public bool Success { get; set; }
         public bool HasNewVersion { get; set; }
         public bool PreferCompatible { get; set; }
+        public ReleaseArchVariant TargetVariant { get; set; }
         public string LatestVersion { get; set; }
         public string Changelog { get; set; }
         public string DownloadUrl { get; set; }
@@ -55,7 +63,7 @@ namespace dekisugiwin.Core
 
     public static class UpdateService
     {
-        public const string CurrentVersion = "v1.0.5";
+        public const string CurrentVersion = "v1.0.6";
         private const string DefaultUpdateApiUrl = "https://api.github.com/repos/cyuumi/dekisugiwin/releases/latest";
         public const string ReleasesPageUrl = "https://github.com/cyuumi/dekisugiwin/releases/latest";
 
@@ -99,6 +107,12 @@ namespace dekisugiwin.Core
         {
             try
             {
+                if (Win32.IsHostArm64()) return false;
+            }
+            catch { }
+
+            try
+            {
                 if (!Win32.HasAvx2()) return true;
             }
             catch { }
@@ -120,9 +134,21 @@ namespace dekisugiwin.Core
             return false;
         }
 
-        public static void SelectReleaseAssets(
+        public static ReleaseArchVariant ResolvePreferredPackageVariant()
+        {
+            try
+            {
+                if (Win32.IsHostArm64()) return ReleaseArchVariant.Arm64;
+            }
+            catch { }
+
+            if (ShouldPreferCompatiblePackage()) return ReleaseArchVariant.CompatibleX64;
+            return ReleaseArchVariant.StandardX64;
+        }
+
+        public static void SelectReleaseAssetsForVariant(
             ArrayList assets,
-            bool preferCompatible,
+            ReleaseArchVariant targetVariant,
             out Dictionary<string, object> fullAsset,
             out Dictionary<string, object> panelAsset)
         {
@@ -131,9 +157,11 @@ namespace dekisugiwin.Core
             if (assets == null || assets.Count == 0) return;
 
             var panelZips = new List<Dictionary<string, object>>();
+            var arm64Zips = new List<Dictionary<string, object>>();
             var compatZips = new List<Dictionary<string, object>>();
             var stdZips = new List<Dictionary<string, object>>();
             Regex panelRx = new Regex(@"(?:^|[-_.])(panel|lite|light)(?:[-_.]|$)", RegexOptions.IgnoreCase);
+            Regex arm64Rx = new Regex(@"(?:^|[-_.])(arm64|aarch64)(?:[-_.]|$)", RegexOptions.IgnoreCase);
             Regex compatRx = new Regex(@"(?:^|[-_.])(compatible|compat|no[-_]?avx\d*|win7)(?:[-_.]|$)", RegexOptions.IgnoreCase);
 
             foreach (object obj in assets)
@@ -148,6 +176,10 @@ namespace dekisugiwin.Core
                 {
                     panelZips.Add(asset);
                 }
+                else if (arm64Rx.IsMatch(baseName))
+                {
+                    arm64Zips.Add(asset);
+                }
                 else if (compatRx.IsMatch(baseName))
                 {
                     compatZips.Add(asset);
@@ -159,7 +191,11 @@ namespace dekisugiwin.Core
             }
 
             if (panelZips.Count > 0) panelAsset = panelZips[0];
-            if (preferCompatible)
+            if (targetVariant == ReleaseArchVariant.Arm64)
+            {
+                fullAsset = arm64Zips.Count > 0 ? arm64Zips[0] : null;
+            }
+            else if (targetVariant == ReleaseArchVariant.CompatibleX64)
             {
                 fullAsset = compatZips.Count > 0 ? compatZips[0] : null;
             }
@@ -167,6 +203,19 @@ namespace dekisugiwin.Core
             {
                 fullAsset = stdZips.Count > 0 ? stdZips[0] : null;
             }
+        }
+
+        public static void SelectReleaseAssets(
+            ArrayList assets,
+            bool preferCompatible,
+            out Dictionary<string, object> fullAsset,
+            out Dictionary<string, object> panelAsset)
+        {
+            SelectReleaseAssetsForVariant(
+                assets,
+                preferCompatible ? ReleaseArchVariant.CompatibleX64 : ReleaseArchVariant.StandardX64,
+                out fullAsset,
+                out panelAsset);
         }
 
         private static Dictionary<string, object> SelectReleaseZipAsset(ArrayList assets, bool preferCompatible)
@@ -710,15 +759,16 @@ namespace dekisugiwin.Core
                         ? (release["assets"] as ArrayList)
                         : null;
 
-                    bool preferCompat = ShouldPreferCompatiblePackage();
+                    ReleaseArchVariant targetVariant = ResolvePreferredPackageVariant();
                     Dictionary<string, object> fullAsset;
                     Dictionary<string, object> panelAsset;
-                    SelectReleaseAssets(assets, preferCompat, out fullAsset, out panelAsset);
+                    SelectReleaseAssetsForVariant(assets, targetVariant, out fullAsset, out panelAsset);
 
                     res.Success = true;
                     res.LatestVersion = tag;
                     res.Changelog = body;
-                    res.PreferCompatible = preferCompat;
+                    res.TargetVariant = targetVariant;
+                    res.PreferCompatible = (targetVariant == ReleaseArchVariant.CompatibleX64);
                     res.DownloadUrl = GetAssetDownloadUrl(fullAsset);
                     res.ExpectedSha256 = fullAsset != null ? GetReleaseAssetSha256(assets, fullAsset) : "";
                     res.AssetSize = ParseAssetSize(fullAsset);

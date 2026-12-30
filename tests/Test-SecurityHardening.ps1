@@ -578,6 +578,82 @@ public static class PreloadStressRunner
     $swLast = [bool]($mSlowSwitch.Invoke($null, @([double]12.0, [double]20000.0, [long]160000, [long]1000000, $false)))
     Assert-True "P0-6d: ShouldTriggerSlowSpeedSwitch honors warmup, threshold, 85% guard, and last-route guard" ((-not $swWarmup) -and $swSlow -and (-not $swFast) -and (-not $swNearEnd) -and (-not $swLast)) "w=$swWarmup s=$swSlow f=$swFast n=$swNearEnd l=$swLast"
 
+    # P0-6e: ARM64 multi-arch asset routing and legacy ASCII sort safety
+    $tArchEnum = $asm.GetType("dekisugiwin.Core.ReleaseArchVariant", $true)
+    $mSelVar = $tUpdSvc.GetMethod("SelectReleaseAssetsForVariant", $flags)
+    Assert-True "P0-6e: SelectReleaseAssetsForVariant method exists" ($mSelVar -ne $null)
+    $rawMulti = New-Object System.Collections.ArrayList
+    $mArm = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $mArm["name"] = "dekisugiwin-v1.0.6_arm64.zip"; $mArm["browser_download_url"] = "https://example.invalid/arm64.zip"
+    $mPan = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $mPan["name"] = "dekisugiwin-v1.0.6_panel.zip"; $mPan["browser_download_url"] = "https://example.invalid/panel.zip"
+    $mCmp = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $mCmp["name"] = "dekisugiwin-v1.0.6-compatible.zip"; $mCmp["browser_download_url"] = "https://example.invalid/cmp.zip"
+    $mStd = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $mStd["name"] = "dekisugiwin-v1.0.6.zip"; $mStd["browser_download_url"] = "https://example.invalid/std.zip"
+    # Intentionally place _arm64.zip FIRST to verify legacy & standard selectors never pick it
+    [void]$rawMulti.Add($mArm.PSObject.BaseObject)
+    [void]$rawMulti.Add($mPan.PSObject.BaseObject)
+    [void]$rawMulti.Add($mCmp.PSObject.BaseObject)
+    [void]$rawMulti.Add($mStd.PSObject.BaseObject)
+    $mockMulti = [System.Collections.ArrayList]($rawMulti.PSObject.BaseObject)
+
+    [object[]]$vStdArgs = @($mockMulti, [Enum]::Parse($tArchEnum, "StandardX64"), $null, $null)
+    $mSelVar.Invoke($null, $vStdArgs) | Out-Null
+    [object[]]$vCmpArgs = @($mockMulti, [Enum]::Parse($tArchEnum, "CompatibleX64"), $null, $null)
+    $mSelVar.Invoke($null, $vCmpArgs) | Out-Null
+    [object[]]$vArmArgs = @($mockMulti, [Enum]::Parse($tArchEnum, "Arm64"), $null, $null)
+    $mSelVar.Invoke($null, $vArmArgs) | Out-Null
+    [object[]]$legacyStdArgs = @($mockMulti, $false, $null, $null)
+    $mSelAssets.Invoke($null, $legacyStdArgs) | Out-Null
+
+    $orderOk = ([string]::CompareOrdinal("dekisugiwin-v1.0.6.zip", "dekisugiwin-v1.0.6_arm64.zip") -lt 0) -and ([string]::CompareOrdinal("dekisugiwin-v1.0.6_arm64.zip", "dekisugiwin-v1.0.6_panel.zip") -lt 0)
+    $routingOk = (([string]$vStdArgs[2]["name"]) -eq "dekisugiwin-v1.0.6.zip") -and
+                 (([string]$vCmpArgs[2]["name"]) -eq "dekisugiwin-v1.0.6-compatible.zip") -and
+                 (([string]$vArmArgs[2]["name"]) -eq "dekisugiwin-v1.0.6_arm64.zip") -and
+                 (([string]$vArmArgs[3]["name"]) -eq "dekisugiwin-v1.0.6_panel.zip") -and
+                 (([string]$legacyStdArgs[2]["name"]) -eq "dekisugiwin-v1.0.6.zip") -and
+                 $orderOk
+    Assert-True "P0-6e: multi-arch routing isolates _arm64.zip and preserves ASCII sort (.zip < _arm64.zip < _panel.zip)" $routingOk "std=$($vStdArgs[2]['name']) cmp=$($vCmpArgs[2]['name']) arm=$($vArmArgs[2]['name']) legacy=$($legacyStdArgs[2]['name']) order=$orderOk"
+
+    # P0-6f: Win32.DetectPeMachine, EvaluateCoreArchMismatch, and BuildCoreIncompatibleMessage
+    $tWin32 = $asm.GetType("dekisugiwin.Common.Win32", $true)
+    $mDetectPe = $tWin32.GetMethod("DetectPeMachine", $flags)
+    $mArchMis = $tCore.GetMethod("EvaluateCoreArchMismatch", $flags)
+    $mIncompatMsg = $tCore.GetMethod("BuildCoreIncompatibleMessage", $flags)
+    $peX64 = [string](Join-Path $tmpRoot "syn_x64.exe")
+    $peArm = [string](Join-Path $tmpRoot "syn_arm64.exe")
+    $peBufX64 = New-Object byte[] 0x80
+    $peBufX64[0] = 0x4D; $peBufX64[1] = 0x5A; $peBufX64[0x3C] = 0x40
+    $peBufX64[0x40] = 0x50; $peBufX64[0x41] = 0x45; $peBufX64[0x44] = 0x64; $peBufX64[0x45] = 0x86
+    [System.IO.File]::WriteAllBytes($peX64, $peBufX64)
+    $peBufArm = New-Object byte[] 0x80
+    $peBufArm[0] = 0x4D; $peBufArm[1] = 0x5A; $peBufArm[0x3C] = 0x40
+    $peBufArm[0x40] = 0x50; $peBufArm[0x41] = 0x45; $peBufArm[0x44] = 0x64; $peBufArm[0x45] = 0xAA
+    [System.IO.File]::WriteAllBytes($peArm, $peBufArm)
+    $dX64 = [string]($mDetectPe.Invoke($null, @($peX64)))
+    $dArm = [string]($mDetectPe.Invoke($null, @($peArm)))
+    Assert-True "P0-6f: DetectPeMachine distinguishes 0x8664 (amd64) and 0xAA64 (arm64)" ($dX64 -eq "amd64" -and $dArm -eq "arm64") "x64=$dX64 arm=$dArm"
+
+    $armOnArm = $mArchMis.Invoke($null, @("arm64", $true))
+    $armOnX64 = $mArchMis.Invoke($null, @("arm64", $false))
+    $amdPass = $mArchMis.Invoke($null, @("amd64", $false))
+    Assert-True "P0-6f: EvaluateCoreArchMismatch allows arm64 on ARM64, blocks arm64 on x64, defers amd64" ($armOnArm.IsCompatible -and $armOnArm.ReasonCode -eq "arm64_native" -and (-not $armOnX64.IsCompatible) -and $armOnX64.ReasonCode -eq "arm64_on_x64" -and $amdPass -eq $null)
+
+    $msgArmOnX64 = [string]($mIncompatMsg.Invoke($null, @($armOnX64, $false, $true)))
+    $msgX64OnArm = [string]($mIncompatMsg.Invoke($null, @($null, $true, $true)))
+    Assert-True "P0-6f: BuildCoreIncompatibleMessage returns targeted ARM64/x64 guidance" (($msgArmOnX64 -match 'ARM64' -and $msgArmOnX64 -match 'compatible\.zip') -and ($msgX64OnArm -match '_arm64\.zip'))
+
+    # P0-6g: CI and Packager avoid expanded_assets HTML scraping and pin v1.19.34 digests
+    $ciTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot ".github\workflows\ci.yml"), [System.Text.Encoding]::UTF8)
+    $pkgTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot ".github\scripts\Package-Release.ps1"), [System.Text.Encoding]::UTF8)
+    $hygieneOk = (-not $ciTxt.Contains("expanded_assets")) -and (-not $pkgTxt.Contains("expanded_assets")) -and
+                 $ciTxt.Contains("ace63713ea5137d7fcc58c1434b7dee15bccf77457573c84ff2c14b8fb7f07d6") -and
+                 $pkgTxt.Contains("076cb04a21377675bcf009b8d1dd83006ce2464aa537e37bce1faf6d3504f554") -and
+                 $pkgTxt.Contains("f6b855de8722781caea62686f0301f89625fc558d48c1103ffdd98dad7f7f488") -and
+                 $pkgTxt.Contains("cd6738d4648cc1a5f48049a1343b697ab510889d648f045c5c780fc1ab443a79")
+    Assert-True "P0-6g: CI & Package-Release.ps1 use API digests + pinned v1.19.34 SHA-256 (no expanded_assets)" $hygieneOk
+
     # === R1-R5: Always-on infrastructure hardening regressions ===
     # R1: IsCoreExitUnexpected
     $mUnexp = $tCore.GetMethod("IsCoreExitUnexpected", $flags)

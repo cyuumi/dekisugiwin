@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.6] - 2026-12-30
+
+### Added / 新增
+- **原生 Windows ARM64 支持（`dekisugiwin-v1.0.6_arm64.zip`）**：
+  - [`build_pure_cs.ps1`](build_pure_cs.ps1) 显式指定 `/platform:anycpu`，确保主面板在 x64 与 Windows 11 ARM64 上均以原生 64 位模式运行；ARM64 包采用 `_arm64.zip` 命名（ASCII 排序在 `.zip` 之后、`_panel.zip` 之前），100% 兼容 `v1.0.0`~`v1.0.5` 老版本更新器不误选；通用 `_panel.zip` 可在 x64 标准/兼容/ARM64 全平台共享。
+  - [`Win32Native.cs`](src-cs/Common/Win32Native.cs) 新增 `IsHostArm64()`（`IsWow64Process2` → `GetNativeSystemInfo` → 环境变量回退）与 `DetectPeMachine()`（读取 PE Machine `0x8664` / `0xAA64` / `0x014C`）。
+  - [`CoreLifecycleEngine.cs`](src-cs/Core/CoreLifecycleEngine.cs) 新增 `EvaluateCoreArchMismatch()` 与架构感知的双语不兼容提示（区分 ARM64 核心误放 x64 与 x64 AVX2 核心误放 ARM64 两种场景）。
+  - [`UpdateService.cs`](src-cs/Core/UpdateService.cs) 与 [`FormMain.cs`](src-cs/UI/FormMain.cs) 新增 `ReleaseArchVariant` / `SelectReleaseAssetsForVariant()` / `ResolvePreferredPackageVariant()`，避免 ARM64 设备因无 AVX2 被误判为 x64 兼容包。
+
+### Security & CI / 供应链校验加固
+- **移除 `expanded_assets` HTML 正则刮取，改用 GitHub Releases REST API `assets[].digest` + 固化官方 SHA-256 锚点**：
+  - [`.github/scripts/Package-Release.ps1`](.github/scripts/Package-Release.ps1) 与 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 全部改走官方 GitHub REST API 结构化 `digest` 字段（携带 `GH_TOKEN`），并对锁钉版本 `Mihomo v1.19.34` 的 4 个官方包（`amd64` / `amd64-compatible` / `amd64-v3` / `arm64`）固化 SHA-256 信任锚点，强制执行 `API digest == 固化 SHA-256 == 下载文件 SHA-256`（Fail-Closed）。
+  - `Package-Release.ps1` 升级为 `Sync-MihomoTriple`，在 x64 runner 上通过 SHA-256 + PE `0xAA64` + `GOARCH=arm64` 校验 ARM64 内核（若运行于 ARM64 主机则同样执行 `clash -t default.yaml`）；[`.github/workflows/release.yml`](.github/workflows/release.yml) 扩展至 8 资产发布。
+  - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`README.md`](README.md) 同步更新为三架构全量包 + 通用面板包说明（内核固定 `v1.19.34`）。
+
+### Testing / 自动化测试
+- [`tests/Test-SecurityHardening.ps1`](tests/Test-SecurityHardening.ps1) 新增 `P0-6e`、`P0-6f`、`P0-6g`（多架构资产路由与 ASCII 排序保护、PE Machine 与架构不匹配诊断、CI/打包脚本供应链卫生静态校验），自动化测试套件扩展至 **183 项断言**。
+
 ## [1.0.5] - 2026-12-29
 
 ### Fixed / UI 优化

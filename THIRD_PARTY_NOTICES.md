@@ -7,15 +7,16 @@ every release package (`licenses/GPL-3.0.txt` and `licenses/MIT-zashboard.txt`).
 
 ## mihomo (Clash.Meta) core
 
-dekisugiwin distributes two release packages that differ **only** in the bundled `bin/clash-amd64.exe`
-binary (all other files—including `dekisugiwin.exe`, `config/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`,
-and `licenses/`—are identical):
+dekisugiwin distributes three full release packages (plus a universal panel-only light update bundle)
+that differ **only** in the bundled `bin/clash-amd64.exe` binary (all other files—including
+`dekisugiwin.exe`, `config/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `licenses/`—are identical):
 
 <!-- MIHOMO_KERNEL_TABLE_START -->
 | Package Variant | Shipped Binary | Upstream Stable Release | License |
 | --- | --- | --- | --- |
-| Standard (`dekisugiwin-<ver>.zip`) | `bin/clash-amd64.exe` (unmodified `GOAMD64=v3`) | [v1.19.35](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) (`mihomo-windows-amd64-v1.19.35.zip`) | GNU General Public License v3.0 |
-| Compatible (`dekisugiwin-<ver>-compatible.zip`) | `bin/clash-amd64.exe` (unmodified `GOAMD64=v1` compatible) | [v1.19.35](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) (`mihomo-windows-amd64-compatible-v1.19.35.zip`) | GNU General Public License v3.0 |
+| Standard (`dekisugiwin-<ver>.zip`) | `bin/clash-amd64.exe` (unmodified `GOAMD64=v3`) | [v1.19.34](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34) (`mihomo-windows-amd64-v1.19.34.zip`) | GNU General Public License v3.0 |
+| Compatible (`dekisugiwin-<ver>-compatible.zip`) | `bin/clash-amd64.exe` (unmodified `GOAMD64=v1` compatible) | [v1.19.34](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34) (`mihomo-windows-amd64-compatible-v1.19.34.zip`) | GNU General Public License v3.0 |
+| ARM64 (`dekisugiwin-<ver>_arm64.zip`) | `bin/clash-amd64.exe` (unmodified `GOARCH=arm64` native) | [v1.19.34](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34) (`mihomo-windows-arm64-v1.19.34.zip`) | GNU General Public License v3.0 |
 <!-- MIHOMO_KERNEL_TABLE_END -->
 
 - **Source Repository**: <https://github.com/MetaCubeX/mihomo>

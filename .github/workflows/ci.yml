@@ -57,6 +57,7 @@ jobs:
           $bomTargets = @()
           $bomTargets += Get-ChildItem -Path ".\src-cs" -Recurse -Filter "*.cs" -File
           $bomTargets += Get-Item -Path ".\build_pure_cs.ps1"
+          $bomTargets += Get-Item -Path ".\.github\scripts\Package-Release.ps1"
           $bomTargets += Get-ChildItem -Path ".\tests" -Filter "*.ps1" -File
           foreach ($f in $bomTargets) {
               $fb = [System.IO.File]::ReadAllBytes($f.FullName)
@@ -91,7 +92,7 @@ jobs:
               throw "Build did not produce .\build\dekisugiwin.exe."
           }
 
-      - name: Fetch SHA-256 verified stable Mihomo core for clash -t tests
+      - name: Fetch SHA-256 verified pinned Mihomo core for clash -t tests
         shell: powershell
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -100,50 +101,42 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
 
           $repo = "MetaCubeX/mihomo"
-          $req = [System.Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
-          $req.AllowAutoRedirect = $false
-          $req.Timeout = 20000
-          $req.UserAgent = "dekisugiwin-ci"
-          $loc = ""
-          try {
-              $resp = $req.GetResponse()
-              $loc = $resp.Headers["Location"]
-              $resp.Close()
-          } catch [System.Net.WebException] {
-              $r2 = $_.Exception.Response
-              if ($r2) { $loc = $r2.Headers["Location"]; $r2.Close() }
-              if (-not $loc) { throw }
-          }
-          if ($loc -notmatch '/releases/tag/(v\d+\.\d+\.\d+)$') {
-              throw "Unable to resolve stable Mihomo tag from '$loc'"
-          }
-          $tag = $matches[1]
-          Write-Host "Resolved stable Mihomo tag: $tag" -ForegroundColor Cyan
-
-          $wc = New-Object System.Net.WebClient
-          $wc.Encoding = [System.Text.Encoding]::UTF8
-          $wc.Headers.Add("User-Agent", "dekisugiwin-ci")
-          $assetsHtml = $wc.DownloadString("https://github.com/$repo/releases/expanded_assets/$tag")
-
+          $tag = "v1.19.34"
           $assetName = "mihomo-windows-amd64-v3-$tag.zip"
-          if ($assetsHtml -notmatch [regex]::Escape("/$repo/releases/download/$tag/$assetName")) {
-              $assetName = "mihomo-windows-amd64-v1-$tag.zip"
+          $pinnedSha = "ace63713ea5137d7fcc58c1434b7dee15bccf77457573c84ff2c14b8fb7f07d6"
+
+          $headers = @{
+              "User-Agent"           = "dekisugiwin-ci"
+              "Accept"               = "application/vnd.github+json"
+              "X-GitHub-Api-Version" = "2022-11-28"
           }
-          $rxSha = 'sha256:([0-9a-f]{64})"\s+aria-label="Copy to clipboard digest for ' + [regex]::Escape($assetName)
-          if ($assetsHtml -notmatch $rxSha) {
-              throw "Official SHA-256 digest not found for $assetName in $tag"
+          if ($env:GH_TOKEN) {
+              $headers["Authorization"] = "Bearer $($env:GH_TOKEN)"
           }
-          $expectedSha = $matches[1].ToLower()
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers $headers -TimeoutSec 25
+          $asset = $rel.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
+          if (-not $asset) {
+              throw "Asset $assetName not found in $repo release $tag"
+          }
+          $apiDigest = if ($asset.digest) { $asset.digest.ToString().Trim() } else { "" }
+          if ($apiDigest -notmatch '^sha256:([0-9a-fA-F]{64})$') {
+              throw "Missing or invalid API SHA-256 digest for $assetName in $tag (digest='$apiDigest')"
+          }
+          $apiSha = $matches[1].ToLower()
+          if ($apiSha -ne $pinnedSha) {
+              throw "Pinned SHA-256 mismatch for $assetName! Pinned=$pinnedSha ApiDigest=$apiSha"
+          }
 
           $outDir = Join-Path $env:RUNNER_TEMP "ci_mihomo"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           $zipPath = Join-Path $outDir $assetName
-          $dlUrl = "https://github.com/$repo/releases/download/$tag/$assetName"
-          Write-Host "Downloading $assetName..." -ForegroundColor Cyan
-          $wc.DownloadFile($dlUrl, $zipPath)
+          $wc = New-Object System.Net.WebClient
+          $wc.Headers.Add("User-Agent", "dekisugiwin-ci")
+          Write-Host "Downloading pinned $assetName ($tag)..." -ForegroundColor Cyan
+          $wc.DownloadFile($asset.browser_download_url.ToString(), $zipPath)
           $actualSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
-          if ($actualSha -ne $expectedSha) {
-              throw "SHA-256 mismatch for $assetName! Expected=$expectedSha Actual=$actualSha"
+          if ($actualSha -ne $pinnedSha) {
+              throw "SHA-256 mismatch for $assetName! Pinned=$pinnedSha Actual=$actualSha"
           }
 
           $extractDir = Join-Path $outDir "unzipped"
@@ -152,9 +145,9 @@ jobs:
           if (-not $coreExe) { throw "No .exe found inside $assetName" }
           $targetExe = Join-Path $outDir "clash-amd64.exe"
           Copy-Item -LiteralPath $coreExe.FullName -Destination $targetExe -Force
-          Write-Host "Verified Mihomo core ready: $targetExe (SHA-256: $actualSha)" -ForegroundColor Green
+          Write-Host "Verified pinned Mihomo core ready: $targetExe (SHA-256: $actualSha)" -ForegroundColor Green
 
-      - name: Run full automated test suite (172 assertions)
+      - name: Run full automated test suite
         shell: powershell
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8

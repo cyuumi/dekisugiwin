@@ -1,8 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    Assembles dual-variant dekisugiwin release packages from a prebuilt dekisugiwin.exe,
-    automatically fetching and verifying official upstream stable Mihomo cores (v3 & compatible v1),
-    Zashboard WebUI, and MetaCubeX geoip.metadb/GeoSite.dat, validating with `clash -t`,
+    Assembles multi-architecture dekisugiwin release packages (x64 Standard v3, x64 Compatible v1,
+    ARM64 native, and universal panel-only light update) from a prebuilt AnyCPU dekisugiwin.exe,
+    verifying upstream MetaCubeX/mihomo, Zephyruso/zashboard, and MetaCubeX/meta-rules-dat
+    via GitHub Releases REST API assets[].digest plus repository-pinned SHA-256 trust anchors,
+    validating x64 kernels with `clash -t` (and ARM64 kernel via PE/GOARCH checks on x64 hosts),
     running secret leak scans, and generating SHA-256 sums.
 #>
 param(
@@ -47,72 +49,170 @@ function Assert-ValidPeExe {
     }
 }
 
-function Resolve-LatestReleaseTag {
+$PinnedMihomoDigests = @{
+    "v1.19.34" = @{
+        "mihomo-windows-amd64-v1.19.34.zip"            = "f6b855de8722781caea62686f0301f89625fc558d48c1103ffdd98dad7f7f488"
+        "mihomo-windows-amd64-compatible-v1.19.34.zip" = "cd6738d4648cc1a5f48049a1343b697ab510889d648f045c5c780fc1ab443a79"
+        "mihomo-windows-amd64-v3-v1.19.34.zip"         = "ace63713ea5137d7fcc58c1434b7dee15bccf77457573c84ff2c14b8fb7f07d6"
+        "mihomo-windows-arm64-v1.19.34.zip"            = "076cb04a21377675bcf009b8d1dd83006ce2464aa537e37bce1faf6d3504f554"
+    }
+}
+
+function Get-GitHubApiHeaders {
+    $headers = @{
+        "User-Agent"           = "dekisugiwin-packager"
+        "Accept"               = "application/vnd.github+json"
+        "X-GitHub-Api-Version" = "2022-11-28"
+    }
+    $tok = if ($env:GH_TOKEN) { $env:GH_TOKEN.Trim() } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN.Trim() } else { "" }
+    if ($tok) {
+        $headers["Authorization"] = "Bearer $tok"
+    }
+    return $headers
+}
+
+function Get-GitHubReleaseInfo {
     param(
         [string]$Repo,
-        [string]$RequiredPattern = '^v\d+\.\d+\.\d+$'
+        [string]$Tag = "latest",
+        [string]$RequiredTagPattern = ""
     )
-    $req = [System.Net.HttpWebRequest]::Create("https://github.com/$Repo/releases/latest")
-    $req.AllowAutoRedirect = $false
-    $req.Timeout = 20000
-    $req.UserAgent = "dekisugiwin-packager"
-    $loc = ""
-    try {
-        $resp = $req.GetResponse()
-        $loc = $resp.Headers["Location"]
-        if (-not $loc -and $resp.ResponseUri) { $loc = $resp.ResponseUri.AbsoluteUri }
-        $resp.Close()
-    } catch [System.Net.WebException] {
-        $r2 = $_.Exception.Response
-        if ($r2) { $loc = $r2.Headers["Location"]; $r2.Close() }
-        if (-not $loc) { throw }
+    $headers = Get-GitHubApiHeaders
+    $apiUrl = if ([string]::IsNullOrWhiteSpace($Tag) -or $Tag -eq "latest") {
+        "https://api.github.com/repos/$Repo/releases/latest"
+    } else {
+        "https://api.github.com/repos/$Repo/releases/tags/$Tag"
     }
-    if ($loc -match '/releases/tag/([^/?#]+)$') {
-        $tag = $matches[1].Trim()
-        if ($RequiredPattern -and ($tag -notmatch $RequiredPattern)) {
-            throw "Latest tag '$tag' for $Repo did not match required pattern '$RequiredPattern'"
-        }
-        return $tag
+    $rel = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 25
+    if (-not $rel -or -not $rel.tag_name) {
+        throw "Invalid GitHub Releases API response from '$apiUrl'"
     }
-    throw "Unable to resolve latest release tag for $Repo from '$loc'"
+    $resolvedTag = $rel.tag_name.ToString().Trim()
+    if ($RequiredTagPattern -and ($resolvedTag -notmatch $RequiredTagPattern)) {
+        throw "Resolved tag '$resolvedTag' for $Repo did not match required pattern '$RequiredTagPattern'"
+    }
+    return $rel
 }
 
-function Get-ExpandedAssetsHtml {
-    param([string]$Repo, [string]$Tag)
-    $wc = New-Object System.Net.WebClient
-    $wc.Encoding = [System.Text.Encoding]::UTF8
-    $wc.Headers.Add("User-Agent", "dekisugiwin-packager")
-    return $wc.DownloadString("https://github.com/$Repo/releases/expanded_assets/$Tag")
-}
-
-function Download-VerifiedAssetZip {
+function Get-VerifiedAssetMeta {
     param(
+        $ReleaseObj,
+        [string]$Repo,
+        [string]$AssetName,
+        [string]$PinnedSha256 = ""
+    )
+    if (-not $ReleaseObj -or -not $ReleaseObj.assets) {
+        throw "Release metadata for $Repo contains no assets."
+    }
+    $asset = $null
+    foreach ($a in $ReleaseObj.assets) {
+        if ($a.name -and [string]::Equals($a.name.ToString(), $AssetName, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $asset = $a
+            break
+        }
+    }
+    if (-not $asset) {
+        throw "Asset '$AssetName' not found in $Repo release '$($ReleaseObj.tag_name)'"
+    }
+    $dlUrl = if ($asset.browser_download_url) { $asset.browser_download_url.ToString() } else { "" }
+    if (-not $dlUrl) {
+        throw "Missing browser_download_url for '$AssetName' in $Repo release '$($ReleaseObj.tag_name)'"
+    }
+    $digestRaw = if ($asset.digest) { $asset.digest.ToString().Trim() } else { "" }
+    if ($digestRaw -notmatch '^sha256:([0-9a-fA-F]{64})$') {
+        throw "Missing or invalid API SHA-256 digest for '$AssetName' in $Repo release '$($ReleaseObj.tag_name)' (digest='$digestRaw')"
+    }
+    $apiSha = $matches[1].ToLower()
+    if (-not [string]::IsNullOrWhiteSpace($PinnedSha256)) {
+        $pinLower = $PinnedSha256.Trim().ToLower()
+        if ($apiSha -ne $pinLower) {
+            throw "Pinned SHA-256 mismatch for $AssetName in $Repo ($($ReleaseObj.tag_name))! Pinned=$pinLower ApiDigest=$apiSha"
+        }
+    }
+    return [PSCustomObject]@{
+        Name           = $asset.name.ToString()
+        DownloadUrl    = $dlUrl
+        ExpectedSha256 = $apiSha
+    }
+}
+
+function Download-VerifiedReleaseAsset {
+    param(
+        $AssetMeta,
         [string]$Repo,
         [string]$Tag,
-        [string]$AssetName,
-        [string]$AssetsHtml,
-        [string]$DestZipPath
+        [string]$DestPath
     )
-    $rxHref = [regex]::Escape("/$Repo/releases/download/$Tag/$AssetName")
-    if ($AssetsHtml -notmatch $rxHref) {
-        throw "Asset '$AssetName' not found in $Repo release $Tag"
-    }
-    $rxSha = 'sha256:([0-9a-f]{64})"\s+aria-label="Copy to clipboard digest for ' + [regex]::Escape($AssetName)
-    if ($AssetsHtml -notmatch $rxSha) {
-        throw "Official SHA-256 digest not found for '$AssetName' in $Repo release $Tag"
-    }
-    $expectedSha = $matches[1].ToLower()
-    $url = "https://github.com/$Repo/releases/download/$Tag/$AssetName"
     $wc = New-Object System.Net.WebClient
     $wc.Headers.Add("User-Agent", "dekisugiwin-packager")
-    Write-Host "    Downloading $Repo ($Tag): $AssetName..." -ForegroundColor Cyan
-    $wc.DownloadFile($url, $DestZipPath)
-    $actualSha = (Get-FileHash $DestZipPath -Algorithm SHA256).Hash.ToLower()
-    if ($actualSha -ne $expectedSha) {
-        throw "SHA-256 verification failed for ${AssetName}! Expected=$expectedSha Actual=$actualSha"
+    Write-Host "    Downloading $Repo ($Tag): $($AssetMeta.Name)..." -ForegroundColor Cyan
+    $wc.DownloadFile($AssetMeta.DownloadUrl, $DestPath)
+    $actualSha = (Get-FileHash -LiteralPath $DestPath -Algorithm SHA256).Hash.ToLower()
+    if ($actualSha -ne $AssetMeta.ExpectedSha256) {
+        throw "SHA-256 verification failed for $($AssetMeta.Name)! Expected=$($AssetMeta.ExpectedSha256) Actual=$actualSha"
     }
     Write-Host "    SHA-256 verified: $actualSha" -ForegroundColor Green
-    return $expectedSha
+    return $AssetMeta.ExpectedSha256
+}
+
+function Get-PeMachineCode {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return 0 }
+    $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        if ($fs.Length -lt 0x40) { return 0 }
+        $dos = New-Object byte[] 0x40
+        if ($fs.Read($dos, 0, $dos.Length) -lt 0x40) { return 0 }
+        if ($dos[0] -ne 0x4D -or $dos[1] -ne 0x5A) { return 0 }
+        $peOff = [BitConverter]::ToInt32($dos, 0x3C)
+        if ($peOff -lt 0 -or ([long]$peOff + 6L) -gt $fs.Length) { return 0 }
+        $null = $fs.Seek($peOff, [System.IO.SeekOrigin]::Begin)
+        $pe = New-Object byte[] 6
+        if ($fs.Read($pe, 0, $pe.Length) -lt 6) { return 0 }
+        if ($pe[0] -ne 0x50 -or $pe[1] -ne 0x45 -or $pe[2] -ne 0x00 -or $pe[3] -ne 0x00) { return 0 }
+        return [int][BitConverter]::ToUInt16($pe, 4)
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+function Test-BinaryContainsAscii {
+    param([string]$Path, [string]$Needle)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path) -or [string]::IsNullOrEmpty($Needle)) { return $false }
+    $needleBytes = [System.Text.Encoding]::ASCII.GetBytes($Needle)
+    $bufSize = 1048576
+    $overlap = [Math]::Max(64, $needleBytes.Length + 8)
+    $buf = New-Object byte[] ($bufSize + $overlap)
+    $carry = 0
+    $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        while ($true) {
+            $read = 0
+            while ($read -lt $bufSize) {
+                $r = $fs.Read($buf, $carry + $read, $bufSize - $read)
+                if ($r -le 0) { break }
+                $read += $r
+            }
+            if ($read -le 0 -and $carry -eq 0) { break }
+            $total = $carry + $read
+            $isEof = ($read -lt $bufSize)
+            $limit = $total - $needleBytes.Length
+            for ($i = 0; $i -le $limit; $i++) {
+                if ($buf[$i] -ne $needleBytes[0]) { continue }
+                $m = $true
+                for ($j = 1; $j -lt $needleBytes.Length; $j++) {
+                    if ($buf[$i + $j] -ne $needleBytes[$j]) { $m = $false; break }
+                }
+                if ($m) { return $true }
+            }
+            if ($isEof) { break }
+            [Array]::Copy($buf, $total - $overlap, $buf, 0, $overlap)
+            $carry = $overlap
+        }
+    } finally {
+        $fs.Dispose()
+    }
+    return $false
 }
 
 function Get-BinaryGoAmd64Tag {
@@ -200,10 +300,12 @@ function Test-KernelDefaultYaml {
     }
 }
 
-function Sync-MihomoPair {
+function Sync-MihomoTriple {
     param([string]$Tag)
+    $rel = $null
     if (-not $Tag -or $Tag -eq "latest") {
-        $Tag = Resolve-LatestReleaseTag -Repo "MetaCubeX/mihomo" -RequiredPattern '^v\d+\.\d+\.\d+$'
+        $rel = Get-GitHubReleaseInfo -Repo "MetaCubeX/mihomo" -Tag "latest" -RequiredTagPattern '^v\d+\.\d+\.\d+$'
+        $Tag = $rel.tag_name.ToString().Trim()
     } elseif ($Tag -notmatch '^v\d+\.\d+\.\d+$') {
         throw "Only stable Mihomo tags (vX.Y.Z) are permitted; got '$Tag'"
     }
@@ -212,41 +314,73 @@ function Sync-MihomoPair {
     $mfPath = Join-Path $dir "manifest.json"
     $stdExe = Join-Path $dir "mihomo-windows-amd64.exe"
     $cmpExe = Join-Path $dir "mihomo-windows-amd64-compatible.exe"
+    $arm64Exe = Join-Path $dir "mihomo-windows-arm64.exe"
 
-    if ((Test-Path $mfPath) -and (Test-Path $stdExe) -and (Test-Path $cmpExe)) {
+    if ((Test-Path $mfPath) -and (Test-Path $stdExe) -and (Test-Path $cmpExe) -and (Test-Path $arm64Exe)) {
         try {
             $mf = (Get-Content $mfPath -Raw -Encoding UTF8) | ConvertFrom-Json
             $h1 = (Get-FileHash $stdExe -Algorithm SHA256).Hash.ToLower()
             $h2 = (Get-FileHash $cmpExe -Algorithm SHA256).Hash.ToLower()
-            if ($mf.Tag -eq $Tag -and $mf.StandardExeSha256 -eq $h1 -and $mf.CompatExeSha256 -eq $h2) {
-                Write-Host "    Using cached Mihomo $Tag ($($mf.StandardGoAmd64) & $($mf.CompatGoAmd64))" -ForegroundColor DarkGray
+            $h3 = (Get-FileHash $arm64Exe -Algorithm SHA256).Hash.ToLower()
+            if ($mf.Tag -eq $Tag -and $mf.StandardExeSha256 -eq $h1 -and $mf.CompatExeSha256 -eq $h2 -and $mf.Arm64ExeSha256 -eq $h3) {
+                Write-Host "    Using cached Mihomo $Tag ($($mf.StandardGoAmd64), $($mf.CompatGoAmd64), arm64)" -ForegroundColor DarkGray
                 return $mf
             }
         } catch {}
     }
 
+    if (-not $rel) {
+        $rel = Get-GitHubReleaseInfo -Repo "MetaCubeX/mihomo" -Tag $Tag -RequiredTagPattern '^v\d+\.\d+\.\d+$'
+    }
     $null = New-Item -ItemType Directory -Force -Path $dir
-    $html = Get-ExpandedAssetsHtml -Repo "MetaCubeX/mihomo" -Tag $Tag
     $stdZipName = "mihomo-windows-amd64-$Tag.zip"
     $cmpZipName = "mihomo-windows-amd64-compatible-$Tag.zip"
+    $arm64ZipName = "mihomo-windows-arm64-$Tag.zip"
+    $pinTable = if ($PinnedMihomoDigests.ContainsKey($Tag)) { $PinnedMihomoDigests[$Tag] } else { $null }
+    $pinStd = if ($pinTable -and $pinTable.ContainsKey($stdZipName)) { $pinTable[$stdZipName] } else { "" }
+    $pinCmp = if ($pinTable -and $pinTable.ContainsKey($cmpZipName)) { $pinTable[$cmpZipName] } else { "" }
+    $pinArm64 = if ($pinTable -and $pinTable.ContainsKey($arm64ZipName)) { $pinTable[$arm64ZipName] } else { "" }
+
+    $metaStd = Get-VerifiedAssetMeta -ReleaseObj $rel -Repo "MetaCubeX/mihomo" -AssetName $stdZipName -PinnedSha256 $pinStd
+    $metaCmp = Get-VerifiedAssetMeta -ReleaseObj $rel -Repo "MetaCubeX/mihomo" -AssetName $cmpZipName -PinnedSha256 $pinCmp
+    $metaArm64 = Get-VerifiedAssetMeta -ReleaseObj $rel -Repo "MetaCubeX/mihomo" -AssetName $arm64ZipName -PinnedSha256 $pinArm64
+    if ($pinTable) {
+        Write-Host "    Trust anchor active: pinned SHA-256 digests enforced for Mihomo $Tag." -ForegroundColor DarkGray
+    }
+
     $tmp = Join-Path $dir (".tmp_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
     $null = New-Item -ItemType Directory -Force -Path $tmp
     try {
         $z1 = Join-Path $tmp $stdZipName
         $z2 = Join-Path $tmp $cmpZipName
-        $z1Sha = Download-VerifiedAssetZip -Repo "MetaCubeX/mihomo" -Tag $Tag -AssetName $stdZipName -AssetsHtml $html -DestZipPath $z1
-        $z2Sha = Download-VerifiedAssetZip -Repo "MetaCubeX/mihomo" -Tag $Tag -AssetName $cmpZipName -AssetsHtml $html -DestZipPath $z2
+        $z3 = Join-Path $tmp $arm64ZipName
+        $z1Sha = Download-VerifiedReleaseAsset -AssetMeta $metaStd -Repo "MetaCubeX/mihomo" -Tag $Tag -DestPath $z1
+        $z2Sha = Download-VerifiedReleaseAsset -AssetMeta $metaCmp -Repo "MetaCubeX/mihomo" -Tag $Tag -DestPath $z2
+        $z3Sha = Download-VerifiedReleaseAsset -AssetMeta $metaArm64 -Repo "MetaCubeX/mihomo" -Tag $Tag -DestPath $z3
 
-        $ex1 = Join-Path $tmp "ex1"; $ex2 = Join-Path $tmp "ex2"
+        $ex1 = Join-Path $tmp "ex1"; $ex2 = Join-Path $tmp "ex2"; $ex3 = Join-Path $tmp "ex3"
         [System.IO.Compression.ZipFile]::ExtractToDirectory($z1, $ex1)
         [System.IO.Compression.ZipFile]::ExtractToDirectory($z2, $ex2)
-        $e1 = Get-ChildItem $ex1 -Filter "*.exe" | Select-Object -First 1
-        $e2 = Get-ChildItem $ex2 -Filter "*.exe" | Select-Object -First 1
-        if (-not $e1 -or -not $e2) { throw "Extracted Mihomo zip missing .exe" }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($z3, $ex3)
+        $e1 = Get-ChildItem $ex1 -Filter "*.exe" -Recurse | Select-Object -First 1
+        $e2 = Get-ChildItem $ex2 -Filter "*.exe" -Recurse | Select-Object -First 1
+        $e3 = Get-ChildItem $ex3 -Filter "*.exe" -Recurse | Select-Object -First 1
+        if (-not $e1 -or -not $e2 -or -not $e3) { throw "Extracted Mihomo zip missing .exe" }
         Copy-Item $e1.FullName $stdExe -Force
         Copy-Item $e2.FullName $cmpExe -Force
+        Copy-Item $e3.FullName $arm64Exe -Force
     } finally {
         if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    $stdMach = Get-PeMachineCode -Path $stdExe
+    $cmpMach = Get-PeMachineCode -Path $cmpExe
+    $armMach = Get-PeMachineCode -Path $arm64Exe
+    if ($stdMach -ne 0x8664) { throw "Standard Mihomo binary expected PE Machine 0x8664 (amd64), got 0x$($stdMach.ToString('X4'))" }
+    if ($cmpMach -ne 0x8664) { throw "Compatible Mihomo binary expected PE Machine 0x8664 (amd64), got 0x$($cmpMach.ToString('X4'))" }
+    if ($armMach -ne 0xAA64) { throw "ARM64 Mihomo binary expected PE Machine 0xAA64 (arm64), got 0x$($armMach.ToString('X4'))" }
+    if (-not (Test-BinaryContainsAscii -Path $arm64Exe -Needle "GOARCH=arm64")) {
+        throw "ARM64 Mihomo binary did not contain expected GOARCH=arm64 build info."
     }
 
     $stdGo = Get-BinaryGoAmd64Tag -Path $stdExe
@@ -254,10 +388,16 @@ function Sync-MihomoPair {
     if ($stdGo -eq "v1") { throw "Standard Mihomo binary unexpectedly tagged GOAMD64=v1" }
     if ($cmpGo -ne "v1") { throw "Compatible Mihomo binary expected GOAMD64=v1, got '$cmpGo'" }
 
-    Write-Host "==> Running 'clash -t default.yaml' validation on both $Tag kernels..." -ForegroundColor Cyan
+    Write-Host "==> Running 'clash -t default.yaml' validation on $Tag x64 kernels..." -ForegroundColor Cyan
     $cfgDir = Join-Path $Root "config"
     Test-KernelDefaultYaml -KernelExe $stdExe -ConfigDir $cfgDir
     Test-KernelDefaultYaml -KernelExe $cmpExe -ConfigDir $cfgDir
+    if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
+        Write-Host "==> Host is ARM64; running 'clash -t default.yaml' on ARM64 kernel..." -ForegroundColor Cyan
+        Test-KernelDefaultYaml -KernelExe $arm64Exe -ConfigDir $cfgDir
+    } else {
+        Write-Host "    Host is $($env:PROCESSOR_ARCHITECTURE); ARM64 kernel validated via SHA-256 + PE 0xAA64 + GOARCH=arm64." -ForegroundColor DarkGray
+    }
 
     $mfObj = [ordered]@{
         Tag               = $Tag
@@ -271,6 +411,10 @@ function Sync-MihomoPair {
         CompatExeSha256   = (Get-FileHash $cmpExe -Algorithm SHA256).Hash.ToLower()
         CompatGoAmd64     = $cmpGo
         CompatExePath     = $cmpExe
+        Arm64Zip          = $arm64ZipName
+        Arm64ZipSha256    = $z3Sha
+        Arm64ExeSha256    = (Get-FileHash $arm64Exe -Algorithm SHA256).Hash.ToLower()
+        Arm64ExePath      = $arm64Exe
     }
     [System.IO.File]::WriteAllText($mfPath, ($mfObj | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
     return [PSCustomObject]$mfObj
@@ -278,8 +422,10 @@ function Sync-MihomoPair {
 
 function Sync-ZashboardBundle {
     param([string]$Tag)
+    $rel = $null
     if (-not $Tag) {
-        $Tag = Resolve-LatestReleaseTag -Repo "Zephyruso/zashboard" -RequiredPattern '^v\d+\.\d+\.\d+.*$'
+        $rel = Get-GitHubReleaseInfo -Repo "Zephyruso/zashboard" -Tag "latest" -RequiredTagPattern '^v\d+\.\d+\.\d+.*$'
+        $Tag = $rel.tag_name.ToString().Trim()
     }
     Write-Host "==> Syncing Zephyruso/zashboard ($Tag)" -ForegroundColor Cyan
     $dir = Join-Path $CacheRoot ("zashboard\" + $Tag)
@@ -297,13 +443,16 @@ function Sync-ZashboardBundle {
         } catch {}
     }
 
+    if (-not $rel) {
+        $rel = Get-GitHubReleaseInfo -Repo "Zephyruso/zashboard" -Tag $Tag
+    }
+    $metaZip = Get-VerifiedAssetMeta -ReleaseObj $rel -Repo "Zephyruso/zashboard" -AssetName "dist.zip"
     $null = New-Item -ItemType Directory -Force -Path $dir
-    $html = Get-ExpandedAssetsHtml -Repo "Zephyruso/zashboard" -Tag $Tag
     $tmp = Join-Path $dir (".tmp_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
     $null = New-Item -ItemType Directory -Force -Path $tmp
     try {
         $zp = Join-Path $tmp "dist.zip"
-        $zipSha = Download-VerifiedAssetZip -Repo "Zephyruso/zashboard" -Tag $Tag -AssetName "dist.zip" -AssetsHtml $html -DestZipPath $zp
+        $zipSha = Download-VerifiedReleaseAsset -AssetMeta $metaZip -Repo "Zephyruso/zashboard" -Tag $Tag -DestPath $zp
         $ex = Join-Path $tmp "extracted"
         [System.IO.Compression.ZipFile]::ExtractToDirectory($zp, $ex)
         $srcRoot = if (Test-Path (Join-Path $ex "dist\index.html")) { Join-Path $ex "dist" }
@@ -334,19 +483,11 @@ function Sync-GeoDataPair {
     $geoSiteDst = Join-Path $dir "GeoSite.dat"
 
     $null = New-Item -ItemType Directory -Force -Path $dir
-    $html = Get-ExpandedAssetsHtml -Repo "MetaCubeX/meta-rules-dat" -Tag $Tag
-
-    $rxGeoIp = 'sha256:([0-9a-f]{64})"\s+aria-label="Copy to clipboard digest for ' + [regex]::Escape("geoip.metadb")
-    if ($html -notmatch $rxGeoIp) {
-        throw "Official SHA-256 digest not found for 'geoip.metadb' in MetaCubeX/meta-rules-dat ($Tag)"
-    }
-    $expectedIpSha = $matches[1].ToLower()
-
-    $rxGeoSite = 'sha256:([0-9a-f]{64})"\s+aria-label="Copy to clipboard digest for ' + [regex]::Escape("geosite.dat")
-    if ($html -notmatch $rxGeoSite) {
-        throw "Official SHA-256 digest not found for 'geosite.dat' in MetaCubeX/meta-rules-dat ($Tag)"
-    }
-    $expectedSiteSha = $matches[1].ToLower()
+    $rel = Get-GitHubReleaseInfo -Repo "MetaCubeX/meta-rules-dat" -Tag $Tag
+    $metaIp = Get-VerifiedAssetMeta -ReleaseObj $rel -Repo "MetaCubeX/meta-rules-dat" -AssetName "geoip.metadb"
+    $metaSite = Get-VerifiedAssetMeta -ReleaseObj $rel -Repo "MetaCubeX/meta-rules-dat" -AssetName "geosite.dat"
+    $expectedIpSha = $metaIp.ExpectedSha256
+    $expectedSiteSha = $metaSite.ExpectedSha256
 
     $ipReady = (Test-Path $geoIpDst) -and ((Get-FileHash $geoIpDst -Algorithm SHA256).Hash.ToLower() -eq $expectedIpSha)
     $siteReady = (Test-Path $geoSiteDst) -and ((Get-FileHash $geoSiteDst -Algorithm SHA256).Hash.ToLower() -eq $expectedSiteSha)
@@ -359,13 +500,13 @@ function Sync-GeoDataPair {
         try {
             if (-not $ipReady) {
                 $tmpIp = Join-Path $tmp "geoip.metadb"
-                $null = Download-VerifiedAssetZip -Repo "MetaCubeX/meta-rules-dat" -Tag $Tag -AssetName "geoip.metadb" -AssetsHtml $html -DestZipPath $tmpIp
+                $null = Download-VerifiedReleaseAsset -AssetMeta $metaIp -Repo "MetaCubeX/meta-rules-dat" -Tag $Tag -DestPath $tmpIp
                 if ((Get-Item $tmpIp).Length -lt 102400) { throw "Downloaded geoip.metadb suspiciously small" }
                 Copy-Item $tmpIp $geoIpDst -Force
             }
             if (-not $siteReady) {
                 $tmpSite = Join-Path $tmp "geosite.dat"
-                $null = Download-VerifiedAssetZip -Repo "MetaCubeX/meta-rules-dat" -Tag $Tag -AssetName "geosite.dat" -AssetsHtml $html -DestZipPath $tmpSite
+                $null = Download-VerifiedReleaseAsset -AssetMeta $metaSite -Repo "MetaCubeX/meta-rules-dat" -Tag $Tag -DestPath $tmpSite
                 if ((Get-Item $tmpSite).Length -lt 102400) { throw "Downloaded geosite.dat suspiciously small" }
                 Copy-Item $tmpSite $geoSiteDst -Force
             }
@@ -396,6 +537,7 @@ $mStart
 | --- | --- | --- | --- |
 | Standard (``dekisugiwin-<ver>.zip``) | ``bin/clash-amd64.exe`` (unmodified ``GOAMD64=$($MihomoInfo.StandardGoAmd64)``) | [$($MihomoInfo.Tag)](https://github.com/MetaCubeX/mihomo/releases/tag/$($MihomoInfo.Tag)) (``$($MihomoInfo.StandardZip)``) | GNU General Public License v3.0 |
 | Compatible (``dekisugiwin-<ver>-compatible.zip``) | ``bin/clash-amd64.exe`` (unmodified ``GOAMD64=$($MihomoInfo.CompatGoAmd64)`` compatible) | [$($MihomoInfo.Tag)](https://github.com/MetaCubeX/mihomo/releases/tag/$($MihomoInfo.Tag)) (``$($MihomoInfo.CompatZip)``) | GNU General Public License v3.0 |
+| ARM64 (``dekisugiwin-<ver>_arm64.zip``) | ``bin/clash-amd64.exe`` (unmodified ``GOARCH=arm64`` native) | [$($MihomoInfo.Tag)](https://github.com/MetaCubeX/mihomo/releases/tag/$($MihomoInfo.Tag)) (``$($MihomoInfo.Arm64Zip)``) | GNU General Public License v3.0 |
 $mEnd
 "@
         $NoticeText = [regex]::Replace($NoticeText, [regex]::Escape($mStart) + "[\s\S]*?" + [regex]::Escape($mEnd), $mBlock.Trim())
@@ -422,7 +564,7 @@ Assert-ValidPeExe -Path $ExePath
 $exeSha = (Get-FileHash $ExePath -Algorithm SHA256).Hash.ToLower()
 Write-Host "==> Target dekisugiwin.exe verified ($([Math]::Round((Get-Item $ExePath).Length / 1KB, 1)) KB, SHA256: $exeSha)" -ForegroundColor Green
 
-$mihomo = Sync-MihomoPair -Tag $MihomoTag
+$mihomo = Sync-MihomoTriple -Tag $MihomoTag
 $zash = Sync-ZashboardBundle -Tag $ZashboardTag
 $geodata = Sync-GeoDataPair -Tag $GeoTag
 
@@ -660,25 +802,29 @@ function New-PanelZipPackage {
 
 $stdPkg = New-StagedZipPackage -PkgName "dekisugiwin-$Version" -KernelSourcePath $mihomo.StandardExePath -VariantLabel "standard ($($mihomo.Tag) $($mihomo.StandardGoAmd64))"
 $cmpPkg = New-StagedZipPackage -PkgName "dekisugiwin-$Version-compatible" -KernelSourcePath $mihomo.CompatExePath -VariantLabel "compatible ($($mihomo.Tag) $($mihomo.CompatGoAmd64))"
+$arm64Pkg = New-StagedZipPackage -PkgName "dekisugiwin-${Version}_arm64" -KernelSourcePath $mihomo.Arm64ExePath -VariantLabel "arm64 ($($mihomo.Tag) GOARCH=arm64)"
 $panelPkg = New-PanelZipPackage -PkgName "dekisugiwin-${Version}_panel"
 
 $result = [ordered]@{
-    Version            = $Version
-    ExeSha256          = $exeSha
-    MihomoTag          = $mihomo.Tag
-    MihomoStdZipSha256 = $mihomo.StandardZipSha256
-    MihomoCmpZipSha256 = $mihomo.CompatZipSha256
-    ZashboardTag       = $zash.Tag
-    ZashboardZipSha256 = $zash.ZipSha256
-    GeoDataTag         = $geodata.Tag
-    GeoIpSha256        = $geodata.GeoIpSha256
-    GeoSiteSha256      = $geodata.GeoSiteSha256
-    StandardZip        = $stdPkg.Zip
-    StandardZipSha256  = $stdPkg.Sha256
-    CompatZip          = $cmpPkg.Zip
-    CompatZipSha256    = $cmpPkg.Sha256
-    PanelZip           = $panelPkg.Zip
-    PanelZipSha256     = $panelPkg.Sha256
+    Version              = $Version
+    ExeSha256            = $exeSha
+    MihomoTag            = $mihomo.Tag
+    MihomoStdZipSha256   = $mihomo.StandardZipSha256
+    MihomoCmpZipSha256   = $mihomo.CompatZipSha256
+    MihomoArm64ZipSha256 = $mihomo.Arm64ZipSha256
+    ZashboardTag         = $zash.Tag
+    ZashboardZipSha256   = $zash.ZipSha256
+    GeoDataTag           = $geodata.Tag
+    GeoIpSha256          = $geodata.GeoIpSha256
+    GeoSiteSha256        = $geodata.GeoSiteSha256
+    StandardZip          = $stdPkg.Zip
+    StandardZipSha256    = $stdPkg.Sha256
+    CompatZip            = $cmpPkg.Zip
+    CompatZipSha256      = $cmpPkg.Sha256
+    Arm64Zip             = $arm64Pkg.Zip
+    Arm64ZipSha256       = $arm64Pkg.Sha256
+    PanelZip             = $panelPkg.Zip
+    PanelZipSha256       = $panelPkg.Sha256
 }
 if ($ManifestOutPath) {
     [System.IO.File]::WriteAllText($ManifestOutPath, ($result | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))

@@ -509,9 +509,19 @@ namespace dekisugiwin.UI
                         }
                         else if (result.HasNewVersion)
                         {
-                            string missingMsg = result.PreferCompatible
-                                ? string.Format("检测到新版本 ({0})，但暂未找到兼容版 (无 AVX2 CPU) 安装包，请稍后查看发布页。\n\nNew version ({0}) is available, but no compatible (non-AVX2 CPU) release package was found. Please check the release page later.", result.LatestVersion)
-                                : string.Format("检测到新版本 ({0})，但暂未找到发布安装包资产，请稍后查看发布页。\n\nNew version ({0}) is available, but no standard release package asset was found. Please check the release page later.", result.LatestVersion);
+                            string missingMsg;
+                            if (result.TargetVariant == ReleaseArchVariant.Arm64)
+                            {
+                                missingMsg = string.Format("检测到新版本 ({0})，但暂未找到原生 ARM64 安装包 (*_arm64.zip)，请稍后查看发布页。\n\nNew version ({0}) is available, but no native ARM64 release package (*_arm64.zip) was found. Please check the release page later.", result.LatestVersion);
+                            }
+                            else if (result.PreferCompatible)
+                            {
+                                missingMsg = string.Format("检测到新版本 ({0})，但暂未找到兼容版 (无 AVX2 CPU) 安装包，请稍后查看发布页。\n\nNew version ({0}) is available, but no compatible (non-AVX2 CPU) release package was found. Please check the release page later.", result.LatestVersion);
+                            }
+                            else
+                            {
+                                missingMsg = string.Format("检测到新版本 ({0})，但暂未找到发布安装包资产，请稍后查看发布页。\n\nNew version ({0}) is available, but no standard release package asset was found. Please check the release page later.", result.LatestVersion);
+                            }
                             CenterMsgBox.Show(this, missingMsg, "检查更新 / Check for Updates", MsgBoxButtonsType.OK, MsgBoxIconType.Warning);
                         }
                         else
@@ -754,9 +764,18 @@ namespace dekisugiwin.UI
                 }
                 catch (Exception ex)
                 {
+                    string pkgHint = "dekisugiwin-*-compatible.zip";
+                    if (compat != null && string.Equals(compat.ReasonCode, "arm64_on_x64", StringComparison.OrdinalIgnoreCase))
+                    {
+                        pkgHint = "dekisugiwin-*.zip / dekisugiwin-*-compatible.zip";
+                    }
+                    else if (Win32.IsHostArm64())
+                    {
+                        pkgHint = "dekisugiwin-*_arm64.zip";
+                    }
                     CenterMsgBox.Show(
                         owner,
-                        "无法自动打开浏览器，请手动访问发布页下载兼容版（dekisugiwin-*-compatible.zip）：\n" +
+                        "无法自动打开浏览器，请手动访问发布页下载对应版本（" + pkgHint + "）：\n" +
                         UpdateService.ReleasesPageUrl +
                         "\n\nFailed to open browser automatically:\n" + ex.Message,
                         "打开链接失败 / Open URL Failed",

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag to build & package (e.g. v1.0.0)'
+        description: 'Release tag to build & package (e.g. v1.0.6)'
         required: true
-        default: 'v1.0.5'
+        default: 'v1.0.6'
       mihomo_tag:
         description: 'Pinned stable Mihomo tag (default v1.19.34; set "latest" only when intentionally upgrading core)'
         required: false
@@ -82,7 +82,7 @@ jobs:
               throw "Source build did not produce .\build\dekisugiwin.exe."
           }
 
-      - name: Fetch verified Mihomo & Zashboard, test config, and package dual ZIPs
+      - name: Fetch verified Mihomo & Zashboard, test config, and package multi-arch ZIPs
         shell: powershell
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -105,7 +105,7 @@ jobs:
           & ".\.github\scripts\Package-Release.ps1" @pkgArgs | Out-Null
           if (-not (Test-Path $manifestPath)) { throw "Package manifest was not produced." }
 
-      - name: Create or update GitHub Release and upload dual packages
+      - name: Create or update GitHub Release and upload multi-arch packages
         shell: powershell
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -119,6 +119,8 @@ jobs:
               "$($mf.StandardZip).sha256",
               $mf.CompatZip,
               "$($mf.CompatZip).sha256",
+              $mf.Arm64Zip,
+              "$($mf.Arm64Zip).sha256",
               $mf.PanelZip,
               "$($mf.PanelZip).sha256"
           )
@@ -137,15 +139,16 @@ jobs:
               "",
               "### Open-Source Build Provenance & Checksums",
               "",
-              "> ``dekisugiwin.exe`` in both packages below is compiled cleanly from public ``src-cs/`` via this workflow, paired with upstream ``MetaCubeX/mihomo``, ``Zephyruso/zashboard``, and ``MetaCubeX/meta-rules-dat`` verified against official SHA-256 digests and ``clash -t default.yaml``.",
+              "> ``dekisugiwin.exe`` (AnyCPU IL) in all packages below is compiled cleanly from public ``src-cs/`` via this workflow, paired with upstream ``MetaCubeX/mihomo``, ``Zephyruso/zashboard``, and ``MetaCubeX/meta-rules-dat`` verified against GitHub Releases API ``assets[].digest`` (plus repository-pinned SHA-256 trust anchors for pinned Mihomo tags) and ``clash -t default.yaml`` on x64 (PE ``0xAA64`` + ``GOARCH=arm64`` checks for ARM64).",
               "",
               "| Artifact / Upstream Component | Version / Architecture | SHA-256 |",
               "| --- | --- | --- |",
               "| ``dekisugiwin-$ver.zip`` | Standard (x64 AVX2 CPUs, Mihomo ``$($mf.MihomoTag)`` v3) | ``$($mf.StandardZipSha256)`` |",
               "| ``dekisugiwin-$ver-compatible.zip`` | Compatible (x64 non-AVX2 CPUs, Mihomo ``$($mf.MihomoTag)`` v1) | ``$($mf.CompatZipSha256)`` |",
-              "| ``dekisugiwin-${ver}_panel.zip`` | Panel-only Light Update (~1.0 MB, no kernel/geodata) | ``$($mf.PanelZipSha256)`` |",
-              "| ``dekisugiwin.exe`` (Compiled from ``src-cs/``) | ``$ver`` | ``$($mf.ExeSha256)`` |",
-              "| Upstream [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/$($mf.MihomoTag)) | ``$($mf.MihomoTag)`` | Standard ZIP: ``$($mf.MihomoStdZipSha256)``<br>Compatible ZIP: ``$($mf.MihomoCmpZipSha256)`` |",
+              "| ``dekisugiwin-${ver}_arm64.zip`` | ARM64 (Windows 11 ARM64, Mihomo ``$($mf.MihomoTag)`` arm64) | ``$($mf.Arm64ZipSha256)`` |",
+              "| ``dekisugiwin-${ver}_panel.zip`` | Universal Panel-only Light Update (~1.0 MB, no kernel/geodata) | ``$($mf.PanelZipSha256)`` |",
+              "| ``dekisugiwin.exe`` (Compiled from ``src-cs/``, AnyCPU) | ``$ver`` | ``$($mf.ExeSha256)`` |",
+              "| Upstream [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/$($mf.MihomoTag)) | ``$($mf.MihomoTag)`` | Standard ZIP: ``$($mf.MihomoStdZipSha256)``<br>Compatible ZIP: ``$($mf.MihomoCmpZipSha256)``<br>ARM64 ZIP: ``$($mf.MihomoArm64ZipSha256)`` |",
               "| Upstream [Zashboard](https://github.com/Zephyruso/zashboard/releases/tag/$($mf.ZashboardTag)) | ``$($mf.ZashboardTag)`` | ``dist.zip``: ``$($mf.ZashboardZipSha256)`` |",
               "| Upstream [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat/releases/tag/$($mf.GeoDataTag)) | ``$($mf.GeoDataTag)`` | ``geoip.metadb``: ``$($mf.GeoIpSha256)``<br>``GeoSite.dat``: ``$($mf.GeoSiteSha256)`` |"
           )

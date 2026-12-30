@@ -231,6 +231,86 @@ public static class Win32 {
     public static bool HasAvx2() {
         try { return IsProcessorFeaturePresent(40); } catch { return true; }
     }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWow64Process2(IntPtr hProcess, out ushort pProcessMachine, out ushort pNativeMachine);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SYSTEM_INFO {
+        public ushort wProcessorArchitecture;
+        public ushort wReserved;
+        public uint dwPageSize;
+        public IntPtr lpMinimumApplicationAddress;
+        public IntPtr lpMaximumApplicationAddress;
+        public IntPtr dwActiveProcessorMask;
+        public uint dwNumberOfProcessors;
+        public uint dwProcessorType;
+        public uint dwAllocationGranularity;
+        public ushort wProcessorLevel;
+        public ushort wProcessorRevision;
+    }
+    [DllImport("kernel32.dll")]
+    private static extern void GetNativeSystemInfo(out SYSTEM_INFO lpSystemInfo);
+    private static int _cachedIsHostArm64 = -1;
+    public static bool IsHostArm64() {
+        int cached = Thread.VolatileRead(ref _cachedIsHostArm64);
+        if (cached >= 0) return cached == 1;
+        bool isArm64 = false;
+        bool resolved = false;
+        try {
+            ushort procMachine;
+            ushort nativeMachine;
+            if (IsWow64Process2(GetCurrentProcess(), out procMachine, out nativeMachine)) {
+                isArm64 = (nativeMachine == 0xAA64);
+                resolved = true;
+            }
+        } catch {}
+        if (!resolved) {
+            try {
+                SYSTEM_INFO si;
+                GetNativeSystemInfo(out si);
+                isArm64 = (si.wProcessorArchitecture == 12);
+                resolved = true;
+            } catch {}
+        }
+        if (!resolved) {
+            try {
+                string wow = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? "";
+                string arch = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "";
+                isArm64 = string.Equals(wow.Trim(), "ARM64", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(arch.Trim(), "ARM64", StringComparison.OrdinalIgnoreCase);
+            } catch {
+                isArm64 = false;
+            }
+        }
+        Thread.VolatileWrite(ref _cachedIsHostArm64, isArm64 ? 1 : 0);
+        return isArm64;
+    }
+    public static string DetectPeMachine(string exePath) {
+        if (string.IsNullOrEmpty(exePath) || !System.IO.File.Exists(exePath)) return "";
+        try {
+            using (var fs = new System.IO.FileStream(exePath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite)) {
+                if (fs.Length < 0x40) return "";
+                byte[] dos = new byte[0x40];
+                if (fs.Read(dos, 0, dos.Length) < 0x40) return "";
+                if (dos[0] != 0x4D || dos[1] != 0x5A) return "";
+                int peOffset = BitConverter.ToInt32(dos, 0x3C);
+                if (peOffset < 0 || (long)peOffset + 6L > fs.Length) return "";
+                fs.Seek(peOffset, System.IO.SeekOrigin.Begin);
+                byte[] peHdr = new byte[6];
+                if (fs.Read(peHdr, 0, peHdr.Length) < 6) return "";
+                if (peHdr[0] != 0x50 || peHdr[1] != 0x45 || peHdr[2] != 0x00 || peHdr[3] != 0x00) return "";
+                ushort machine = BitConverter.ToUInt16(peHdr, 4);
+                if (machine == 0x8664) return "amd64";
+                if (machine == 0xAA64) return "arm64";
+                if (machine == 0x014C) return "x86";
+                return "";
+            }
+        } catch {
+            return "";
+        }
+    }
     private static bool MatchAsciiAt(byte[] buf, int pos, int total, byte[] needle) {
         if (pos + needle.Length > total) return false;
         for (int j = 0; j < needle.Length; j++) {

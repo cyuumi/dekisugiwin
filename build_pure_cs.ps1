@@ -153,6 +153,7 @@ using System.Reflection;
 
     $cmdArgs = New-Object System.Collections.Generic.List[string]
     $cmdArgs.Add("/target:winexe")
+    $cmdArgs.Add("/platform:anycpu")
     $cmdArgs.Add("/optimize+")
     $cmdArgs.Add("/debug-")
     $cmdArgs.Add("/warn:4")

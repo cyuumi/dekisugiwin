@@ -368,6 +368,26 @@ namespace dekisugiwin.Core
         }
     }
 
+    public static CoreCompatibilityResult EvaluateCoreArchMismatch(string peMachine, bool isHostArm64) {
+        if (string.Equals(peMachine, "arm64", StringComparison.OrdinalIgnoreCase)) {
+            if (isHostArm64) {
+                return new CoreCompatibilityResult {
+                    IsCompatible = true,
+                    CoreGoAmd64 = "arm64",
+                    ReasonCode = "arm64_native",
+                    DetailMessage = ""
+                };
+            }
+            return new CoreCompatibilityResult {
+                IsCompatible = false,
+                CoreGoAmd64 = "arm64",
+                ReasonCode = "arm64_on_x64",
+                DetailMessage = "ARM64 core binary cannot execute on x64 host."
+            };
+        }
+        return null;
+    }
+
     public static CoreCompatibilityResult CheckCoreCpuCompatibilityForPath(string exePath) {
         if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) {
             return new CoreCompatibilityResult {
@@ -376,6 +396,15 @@ namespace dekisugiwin.Core
                 ReasonCode = "core_missing",
                 DetailMessage = ""
             };
+        }
+
+        string peMachine = "";
+        try {
+            peMachine = Win32.DetectPeMachine(exePath) ?? "";
+        } catch {}
+        CoreCompatibilityResult archRes = EvaluateCoreArchMismatch(peMachine, Win32.IsHostArm64());
+        if (archRes != null) {
+            return archRes;
         }
 
         string coreArch = "";
@@ -452,23 +481,62 @@ namespace dekisugiwin.Core
             : "v3";
     }
 
-    public static string BuildCoreIncompatibleDialogMessage(CoreCompatibilityResult compat) {
+    public static string BuildCoreIncompatibleMessage(CoreCompatibilityResult compat, bool isHostArm64, bool isDialog) {
+        string nl = isDialog ? "\n" : "\r\n";
+        string reason = (compat != null && compat.ReasonCode != null) ? compat.ReasonCode.Trim() : "";
+        if (string.Equals(reason, "arm64_on_x64", StringComparison.OrdinalIgnoreCase)) {
+            if (isDialog) {
+                return "当前目录内置的是 ARM64 版代理核心，无法在 x64 电脑上运行。\n\n" +
+                       "请改用 x64 安装包：\n" +
+                       "标准版 dekisugiwin-*.zip（支持 AVX2）或兼容版 dekisugiwin-*-compatible.zip（无 AVX2）\n\n" +
+                       "是否立即在浏览器中打开发布页下载对应版本？\n\n" +
+                       "The bundled core is built for ARM64 and cannot run on an x64 PC.\n" +
+                       "Please download dekisugiwin-*.zip (AVX2) or dekisugiwin-*-compatible.zip (non-AVX2).\n" +
+                       "Open the Releases download page now?";
+            }
+            return "当前目录内置的是 ARM64 版代理核心，无法在 x64 电脑上运行。" + nl +
+                   "请前往发布页下载 x64 安装包：dekisugiwin-*.zip 或 dekisugiwin-*-compatible.zip。" + nl + nl +
+                   "The bundled core is built for ARM64 and cannot run on an x64 PC." + nl +
+                   "Please download dekisugiwin-*.zip or dekisugiwin-*-compatible.zip from GitHub Releases.";
+        }
+        if (isHostArm64) {
+            if (isDialog) {
+                return "当前 Windows ARM64 设备无法运行 x64 AVX2 版代理核心。\n\n" +
+                       "请改用「ARM64 原生版」安装包：\n" +
+                       "dekisugiwin-*_arm64.zip（内置原生 GOARCH=arm64 内核）\n\n" +
+                       "是否立即在浏览器中打开发布页下载 ARM64 版？\n\n" +
+                       "This Windows ARM64 device cannot run the x64 AVX2 core.\n" +
+                       "Please download the native ARM64 build (dekisugiwin-*_arm64.zip).\n" +
+                       "Open the Releases download page now?";
+            }
+            return "当前 Windows ARM64 设备无法运行 x64 AVX2 版代理核心。" + nl +
+                   "请前往发布页下载原生 ARM64 安装包：dekisugiwin-*_arm64.zip（内置 GOARCH=arm64 内核）。" + nl + nl +
+                   "This Windows ARM64 device cannot run the x64 AVX2 core." + nl +
+                   "Please download the native ARM64 build (dekisugiwin-*_arm64.zip) from GitHub Releases.";
+        }
+
         string arch = ResolveCompatArchLabel(compat);
-        return "当前电脑 CPU 不支持标准版内核所需的指令集（GOAMD64=" + arch + " / AVX2），代理核心无法运行。\n\n" +
-               "请改用「兼容版」安装包：\n" +
-               "dekisugiwin-*-compatible.zip（内置 GOAMD64=v1 无 AVX2 内核）\n\n" +
-               "是否立即在浏览器中打开发布页下载兼容版？\n\n" +
-               "Your CPU does not support the instruction set required by the Standard core (GOAMD64=" + arch + " / AVX2), so the proxy core cannot run.\n" +
-               "Please download the Compatible build (dekisugiwin-*-compatible.zip, GOAMD64=v1).\n" +
-               "Open the Releases download page now?";
+        if (isDialog) {
+            return "当前电脑 CPU 不支持标准版内核所需的指令集（GOAMD64=" + arch + " / AVX2），代理核心无法运行。\n\n" +
+                   "请改用「兼容版」安装包：\n" +
+                   "dekisugiwin-*-compatible.zip（内置 GOAMD64=v1 无 AVX2 内核）\n\n" +
+                   "是否立即在浏览器中打开发布页下载兼容版？\n\n" +
+                   "Your CPU does not support the instruction set required by the Standard core (GOAMD64=" + arch + " / AVX2), so the proxy core cannot run.\n" +
+                   "Please download the Compatible build (dekisugiwin-*-compatible.zip, GOAMD64=v1).\n" +
+                   "Open the Releases download page now?";
+        }
+        return "当前电脑 CPU 不支持标准版内核所需的指令集（GOAMD64=" + arch + " / AVX2），代理核心无法运行。" + nl +
+               "请前往发布页下载兼容版安装包：dekisugiwin-*-compatible.zip（内置 GOAMD64=v1 无 AVX2 内核）。" + nl + nl +
+               "Your CPU does not support the instruction set required by the Standard core (GOAMD64=" + arch + " / AVX2)." + nl +
+               "Please download the Compatible build (dekisugiwin-*-compatible.zip, GOAMD64=v1) from GitHub Releases.";
+    }
+
+    public static string BuildCoreIncompatibleDialogMessage(CoreCompatibilityResult compat) {
+        return BuildCoreIncompatibleMessage(compat, Win32.IsHostArm64(), true);
     }
 
     public static string BuildCoreIncompatibleErrorMessage(CoreCompatibilityResult compat) {
-        string arch = ResolveCompatArchLabel(compat);
-        return "当前电脑 CPU 不支持标准版内核所需的指令集（GOAMD64=" + arch + " / AVX2），代理核心无法运行。\r\n" +
-               "请前往发布页下载兼容版安装包：dekisugiwin-*-compatible.zip（内置 GOAMD64=v1 无 AVX2 内核）。\r\n\r\n" +
-               "Your CPU does not support the instruction set required by the Standard core (GOAMD64=" + arch + " / AVX2).\r\n" +
-               "Please download the Compatible build (dekisugiwin-*-compatible.zip, GOAMD64=v1) from GitHub Releases.";
+        return BuildCoreIncompatibleMessage(compat, Win32.IsHostArm64(), false);
     }
 
     public static bool TestYamlConfigWithCore(string yamlFilePath, out string errorSummary, int timeoutMs = 12000) {
