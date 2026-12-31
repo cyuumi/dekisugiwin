@@ -92,7 +92,9 @@ namespace dekisugiwin.Core
                         _autoStartCacheTime = now;
                         return false;
                     }
-                } catch {}
+                } catch (Exception ex) {
+                    AppLogger.Error("GetAutoStartStatus.COM", ex);
+                }
 
                 // 若 COM 不可用则回退读取 System32\Tasks XML，并显式校验 <Enabled> 节点
                 if (!taskEnabled.HasValue) {
@@ -114,7 +116,9 @@ namespace dekisugiwin.Core
                             return false;
                         }
                         taskExe = ExtractCommandPathFromTaskXml(fileXml);
-                    } catch {}
+                    } catch (Exception ex) {
+                        AppLogger.Error("GetAutoStartStatus.TaskXmlFallback", ex);
+                    }
                 }
 
                 if (!string.IsNullOrEmpty(taskExe)) {
@@ -174,7 +178,9 @@ namespace dekisugiwin.Core
                     node.InnerText = enable.ToString().ToLowerInvariant();
                     doc.Save(SettingsPath);
                 }
-            } catch {}
+            } catch (Exception ex) {
+                AppLogger.Error("SetAutoStartSetting", ex);
+            }
         }
     }
 
@@ -248,7 +254,9 @@ namespace dekisugiwin.Core
                         fs.AddAccessRule(new FileSystemAccessRule(sidUsers, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
                         fs.AddAccessRule(new FileSystemAccessRule(sidAuth, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
                         fi.SetAccessControl(fs);
-                    } catch {}
+                    } catch (Exception ex) {
+                        AppLogger.Error("SetAutoStart.SetTaskAcl", ex);
+                    }
                 }
 
                 SetAutoStartSetting(true);
@@ -256,7 +264,9 @@ namespace dekisugiwin.Core
                     using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) {
                         if (rk != null) rk.DeleteValue("dekisugiwin", false);
                     }
-                } catch {}
+                } catch (Exception ex) {
+                    AppLogger.Error("SetAutoStart.CleanLegacyRunKey(on)", ex);
+                }
                 _autoStartCacheVal = true;
                 _autoStartCacheTime = DateTime.UtcNow;
                 return true;
@@ -269,7 +279,9 @@ namespace dekisugiwin.Core
                         object root = t.InvokeMember("GetFolder", System.Reflection.BindingFlags.InvokeMethod, null, svc, new object[] { "\\" });
                         root.GetType().InvokeMember("DeleteTask", System.Reflection.BindingFlags.InvokeMethod, null, root, new object[] { "dekisugiAutoStart", 0 });
                     }
-                } catch {}
+                } catch (Exception ex) {
+                    AppLogger.Error("SetAutoStart.DeleteTaskCOM", ex);
+                }
 
                 try {
                     var psi = new ProcessStartInfo(ResolveSystemExePath("schtasks.exe"), "/delete /tn \"dekisugiAutoStart\" /f");
@@ -279,7 +291,9 @@ namespace dekisugiwin.Core
                     using (var p = Process.Start(psi)) {
                         p.WaitForExit(5000);
                     }
-                } catch {}
+                } catch (Exception ex) {
+                    AppLogger.Error("SetAutoStart.DeleteTaskSchtasks", ex);
+                }
 
                 try {
                     if (File.Exists(taskPath)) File.Delete(taskPath);
@@ -290,7 +304,9 @@ namespace dekisugiwin.Core
                     using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) {
                         if (rk != null) rk.DeleteValue("dekisugiwin", false);
                     }
-                } catch {}
+                } catch (Exception ex) {
+                    AppLogger.Error("SetAutoStart.CleanLegacyRunKey(off)", ex);
+                }
                 _autoStartCacheVal = false;
                 _autoStartCacheTime = DateTime.UtcNow;
                 return true;
@@ -326,7 +342,9 @@ namespace dekisugiwin.Core
                 return false;
             }
             return true;
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("GetUwpExemptStatus", ex);
+        }
         return false;
     }
 
@@ -534,7 +552,9 @@ namespace dekisugiwin.Core
                     list.Add(new UwpTrackedEntry { Pfn = pfn, Sid = sid });
                 }
             }
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("ReadTrackedUwpEntries", ex);
+        }
         return list;
     }
 
@@ -720,7 +740,9 @@ namespace dekisugiwin.Core
     public static void ResetUwpExempt() {
         try {
             ResetUwpExemptCore(null);
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("ResetUwpExempt", ex);
+        }
     }
 
     public static void RunUwpResetDialog(int posX, int posY) {
@@ -785,7 +807,9 @@ namespace dekisugiwin.Core
                                 }
                             }
                         }
-                    } catch {}
+                    } catch (Exception ex) {
+                        AppLogger.Error("RunUwpExemptDialog.EnumRegistry", ex);
+                    }
 
                     if (packages.Count == 0) {
                         string psOut, psErr;
@@ -875,12 +899,16 @@ namespace dekisugiwin.Core
                     try {
                         if (!Directory.Exists(ConfigDir)) Directory.CreateDirectory(ConfigDir);
                         File.WriteAllLines(UwpAddedFilePath, outLines.ToArray(), new UTF8Encoding(false));
-                    } catch {}
+                    } catch (Exception ex) {
+                        AppLogger.Error("RunUwpExemptDialog.WriteTracked", ex);
+                    }
 
                     setProgress(100, "配置完成！/ UWP Exemption Applied", "已记录 " + finalPfns.Count + " 项豁免（本次新增 " + newlyAddedCount + " 项）/ Recorded " + finalPfns.Count + " exemptions.");
                     SetUwpExemptSetting(true);
                 });
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("RunUwpExemptDialog", ex);
+        }
     }
 
     public static void HandleRestartWaitArg(string[] args) {
@@ -899,7 +927,9 @@ namespace dekisugiwin.Core
                     parent.WaitForExit(8000);
                 }
             }
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("HandleRestartWaitArg.Wait", ex);
+        }
         Thread.Sleep(150);
         try {
             string oldFile = Path.Combine(BaseDir, "dekisugiwin.exe.old");
@@ -980,7 +1010,9 @@ namespace dekisugiwin.Core
                                 }
                             }
                         }
-                    } catch {}
+                    } catch (Exception ex) {
+                        AppLogger.Error("Startup.CleanupPreviousInstance", ex);
+                    }
                     try {
                         string oldFile = Path.Combine(BaseDir, "dekisugiwin.exe.old");
                         if (File.Exists(oldFile)) File.Delete(oldFile);
@@ -1019,7 +1051,9 @@ namespace dekisugiwin.Core
                     }
                 }
             }
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("InvokeSafeProcess", ex);
+        }
     }
 
     public static void RunStartupAutoHealCleanup() {

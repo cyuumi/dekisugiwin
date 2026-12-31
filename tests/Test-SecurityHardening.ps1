@@ -674,6 +674,42 @@ public static class PreloadStressRunner
     $blockSig = ($parsedBlocks | ForEach-Object { $_.Type + ":" + $_.Level }) -join ","
     Assert-True "P0-6h: ParseChangelogBlocks classifies headings, nested bullets, quotes, paragraphs, and trims blanks" ($blockSig -eq "heading:3,blank:0,bullet:0,bullet:1,blank:0,quote:0,blank:0,paragraph:0") "got=$blockSig"
 
+    # P0-6i: Targeted YAML anchor/alias fail-closed guard on AST rewrite targets only
+    $mHasAnchor = $tMerge.GetMethod("ContainsUnsupportedYamlAnchorOrAlias", $flags)
+    Assert-True "P0-6i: ContainsUnsupportedYamlAnchorOrAlias method exists" ($mHasAnchor -ne $null)
+
+    [object[]]$aArgs1 = @("proxies:`n  - name: A`n    <<: *p_base`n", "")
+    $has1 = [bool]($mHasAnchor.Invoke($null, $aArgs1))
+    [object[]]$aArgs2 = @("rules:`n  - *shared_rules`n", "")
+    $has2 = [bool]($mHasAnchor.Invoke($null, $aArgs2))
+    [object[]]$aArgs3 = @("proxies:`n  - &anchor_node`n    name: A`n", "")
+    $has3 = [bool]($mHasAnchor.Invoke($null, $aArgs3))
+    [object[]]$aArgsSafe = @("rules:`n  - `"DOMAIN,test.local,DIRECT`" # &ignored *ignored`n  - 'https://example.invalid/sub?a=1&b=2'`n  - `"*star`"`nx-note: |`n  &inside_block *not_alias`n  <<: *also_block`n", "")
+    $hasSafe = [bool]($mHasAnchor.Invoke($null, $aArgsSafe))
+    Assert-True "P0-6i: detects unquoted anchors/aliases/merge keys and ignores quotes/URLs/comments/block scalars" ($has1 -and $has2 -and $has3 -and (-not $hasSafe)) "h1=$has1 h2=$has2 h3=$has3 safe=$hasSafe tok1=$($aArgs1[1]) tok2=$($aArgs2[1]) tok3=$($aArgs3[1]) tokSafe=$($aArgsSafe[1])"
+
+    $defaultYamlPath = Join-Path $RepoRoot "config\default.yaml"
+    $defaultYamlText = [System.IO.File]::ReadAllText($defaultYamlPath, [System.Text.Encoding]::UTF8)
+    $ovPorts = "mixed-port: 7895`n"
+    $ovDns = "dns:`n  enable: true`n  enhanced-mode: fake-ip`n  nameserver:`n    - 223.5.5.5`n"
+    $ovSniffer = "sniffer:`n  enable: false`n"
+    $ovHosts = "hosts:`n  `"edge.local`": `"192.0.2.10`"`n"
+    $ovRules = "+rules:`n  - `"DOMAIN,pre.local,DIRECT`"`n"
+    $ovNodes = "proxies:`n  - name: TestNode`n    type: ss`n    server: 198.51.100.9`n    port: 8388`n    cipher: aes-128-gcm`n    password: testpass`n    udp: true`n"
+    $defMerged = [string]($mAssemble.Invoke($null, @($defaultYamlText, $ovPorts, $ovDns, $ovSniffer, $ovHosts, $ovRules, $ovNodes)))
+    Assert-True "P0-6i: default.yaml with valid anchors (&Time/&p/&proxy_groups/&region-anchor) + all 6 overrides succeeds" ($defMerged.Contains("&Time") -and $defMerged.Contains("&proxy_groups") -and $defMerged.Contains("TestNode"))
+
+    $anchoredProxiesBase = "mixed-port: 7890`np_tmpl: &p_base`n  type: direct`nproxies:`n  - name: BaseDirect`n    <<: *p_base`nrules:`n  - MATCH,DIRECT`n"
+    $blockedThrown = $false
+    try {
+        [void]$mAssemble.Invoke($null, @($anchoredProxiesBase, "", "", "", "", "", $ovNodes))
+    } catch {
+        $innerMsg = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+        $blockedThrown = ($innerMsg -match 'fail-closed' -and $innerMsg -match '<<:')
+    }
+    $verbatimOk = [string]($mAssemble.Invoke($null, @($anchoredProxiesBase, $ovPorts, "", "", "", $ovRules, "")))
+    Assert-True "P0-6i: blocks AST rewrite when base proxies contains <<: *p_base and nodes.yaml active, allows when untouched" ($blockedThrown -and $verbatimOk.Contains("<<: *p_base")) "blocked=$blockedThrown"
+
     # === R1-R5: Always-on infrastructure hardening regressions ===
     # R1: IsCoreExitUnexpected
     $mUnexp = $tCore.GetMethod("IsCoreExitUnexpected", $flags)

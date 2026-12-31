@@ -77,7 +77,7 @@ namespace dekisugiwin.Core
 
     public static class UpdateService
     {
-        public const string CurrentVersion = "v1.0.6";
+        public const string CurrentVersion = "v1.0.7";
         private const string DefaultUpdateApiUrl = "https://api.github.com/repos/cyuumi/dekisugiwin/releases/latest";
         public const string ReleasesPageUrl = "https://github.com/cyuumi/dekisugiwin/releases/latest";
 
@@ -295,7 +295,10 @@ namespace dekisugiwin.Core
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Error("UpdateService.EnsureTls12", ex);
+            }
         }
 
         private static string ResolveActiveLocalProxyAddress()
@@ -489,7 +492,10 @@ namespace dekisugiwin.Core
                     if (m.Success) return m.Groups[1].Value;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Error("UpdateService.ParseAssetDigest", ex);
+            }
 
             try
             {
@@ -515,7 +521,10 @@ namespace dekisugiwin.Core
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Error("UpdateService.FetchSha256Asset", ex);
+            }
 
             return "";
         }
@@ -1066,92 +1075,570 @@ namespace dekisugiwin.Core
             return blocks;
         }
 
-        private sealed class ChangelogRichTextBox : RichTextBox
+        private sealed class ChangelogRichView : Control
         {
-            private const int EM_SETPARAFORMAT = 0x0447;
-            private const uint PFM_SPACEBEFORE = 0x00000040u;
-            private const uint PFM_SPACEAFTER = 0x00000080u;
-            private const uint PFM_LINESPACING = 0x00000100u;
-
-            [StructLayout(LayoutKind.Sequential)]
-            private struct PARAFORMAT2
+            private sealed class Atom
             {
-                public int cbSize;
-                public uint dwMask;
-                public short wNumbering;
-                public short wReserved;
-                public int dxStartIndent;
-                public int dxRightIndent;
-                public int dxOffset;
-                public short wAlignment;
-                public short cTabCount;
-                [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
-                public int[] rgxTabs;
-                public int dySpaceBefore;
-                public int dySpaceAfter;
-                public int dyLineSpacing;
-                public short sStyle;
-                public byte bLineSpacingRule;
-                public byte bOutlineLevel;
-                public short wShadingWeight;
-                public short wShadingStyle;
-                public short wNumberingStart;
-                public short wNumberingStyle;
-                public short wNumberingTab;
-                public short wBorderSpace;
-                public short wBorderWidth;
-                public short wBorders;
+                public string Text;
+                public string Kind;
+                public int RunId;
+                public bool IsSpace;
+                public int Width;
+                public int Height;
+                public Font Font;
+                public Color ForeColor;
             }
 
-            [DllImport("user32.dll")]
-            private static extern bool HideCaret(IntPtr hWnd);
-
-            [DllImport("user32.dll", CharSet = CharSet.Auto)]
-            private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref PARAFORMAT2 lParam);
-
-            public ChangelogRichTextBox()
+            private sealed class PlacedSegment
             {
-                this.ReadOnly = true;
-                this.TabStop = false;
-                this.BorderStyle = BorderStyle.None;
-                this.DetectUrls = false;
-                this.WordWrap = true;
-                this.ScrollBars = RichTextBoxScrollBars.Vertical;
-                this.HideSelection = true;
+                public string Text;
+                public bool IsCode;
+                public int RunId;
+                public int X;
+                public int Width;
+                public int Height;
+                public Font Font;
+                public Color ForeColor;
+            }
+
+            private sealed class VisualLine
+            {
+                public int Y;
+                public int LineStep;
+                public string BulletGlyph;
+                public int BulletX;
+                public Color BulletColor;
+                public Font BulletFont;
+                public List<PlacedSegment> Segments = new List<PlacedSegment>();
+            }
+
+            private readonly Color _bgColor;
+            private readonly List<ChangelogBlock> _blocks;
+            private readonly List<VisualLine> _lines = new List<VisualLine>();
+            private int _lastLayoutWidth = -1;
+            private int _scrollY = 0;
+            private int _contentHeight = 0;
+            private int _maxScroll = 0;
+            private bool _thumbHover = false;
+            private bool _draggingThumb = false;
+            private int _dragStartMouseY = 0;
+            private int _dragStartScrollY = 0;
+
+            private const int PadLeft = 14;
+            private const int PadRight = 18;
+            private const int PadTop = 10;
+            private const int PadBottom = 10;
+            private const int ScrollBarWidth = 5;
+            private const int ScrollBarMarginRight = 4;
+            private const TextFormatFlags MeasureFlags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+
+            private static readonly Color ColorHeading = ColorTranslator.FromHtml("#923D4D");
+            private static readonly Color ColorBullet0 = ColorTranslator.FromHtml("#923D4D");
+            private static readonly Color ColorBullet1 = ColorTranslator.FromHtml("#9E5968");
+            private static readonly Color ColorBody = ColorTranslator.FromHtml("#2C3238");
+            private static readonly Color ColorBodyBold = ColorTranslator.FromHtml("#201C30");
+            private static readonly Color ColorSubBody = ColorTranslator.FromHtml("#464C54");
+            private static readonly Color ColorSubBold = ColorTranslator.FromHtml("#242930");
+            private static readonly Color ColorCodeFg = ColorTranslator.FromHtml("#6E3342");
+            private static readonly Color ColorSubCodeFg = ColorTranslator.FromHtml("#723B48");
+            private static readonly Color ColorCodeBg = ColorTranslator.FromHtml("#ECE8DF");
+            private static readonly Color ColorQuote = ColorTranslator.FromHtml("#6E747C");
+            private static readonly Color ColorThumb = ColorTranslator.FromHtml("#CEC8BC");
+            private static readonly Color ColorThumbHover = ColorTranslator.FromHtml("#ABA294");
+
+            private Font _fHeading;
+            private Font _fBody;
+            private Font _fBodyBold;
+            private Font _fSubBody;
+            private Font _fSubBold;
+            private Font _fCode;
+            private Font _fCodeBold;
+            private Font _fSubCode;
+            private Font _fSubCodeBold;
+            private Font _fQuote;
+
+            public ChangelogRichView(string rawNotes, Color bgColor)
+            {
+                _bgColor = bgColor;
+                _blocks = ParseChangelogBlocks(rawNotes);
+                this.BackColor = bgColor;
                 this.Cursor = Cursors.Arrow;
+                this.TabStop = false;
+                this.SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.ResizeRedraw,
+                    true);
+                this.UpdateStyles();
+
+                string codeFamily = DpiFont.HasFontFamily("Consolas") ? "Consolas" : "Courier New";
+                _fHeading = DpiFont.Get("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+                _fBody = DpiFont.Get("Microsoft YaHei UI", 8.8f, FontStyle.Regular);
+                _fBodyBold = DpiFont.Get("Microsoft YaHei UI", 8.8f, FontStyle.Bold);
+                _fSubBody = DpiFont.Get("Microsoft YaHei UI", 8.3f, FontStyle.Regular);
+                _fSubBold = DpiFont.Get("Microsoft YaHei UI", 8.3f, FontStyle.Bold);
+                _fCode = DpiFont.Get(codeFamily, 8.2f, FontStyle.Regular);
+                _fCodeBold = DpiFont.Get(codeFamily, 8.2f, FontStyle.Bold);
+                _fSubCode = DpiFont.Get(codeFamily, 7.8f, FontStyle.Regular);
+                _fSubCodeBold = DpiFont.Get(codeFamily, 7.8f, FontStyle.Bold);
+                _fQuote = DpiFont.Get("Microsoft YaHei UI", 8.3f, FontStyle.Italic);
             }
 
-            public void SetParagraphSpacing(int spaceBeforePt, int spaceAfterPt, int lineSpacingMultiplePct)
+            protected override void Dispose(bool disposing)
             {
-                if (!this.IsHandleCreated) return;
-                try
+                if (disposing)
                 {
-                    var pf = new PARAFORMAT2();
-                    pf.cbSize = Marshal.SizeOf(typeof(PARAFORMAT2));
-                    pf.rgxTabs = new int[32];
-                    pf.dwMask = PFM_SPACEBEFORE | PFM_SPACEAFTER | PFM_LINESPACING;
-                    pf.dySpaceBefore = spaceBeforePt * 20;
-                    pf.dySpaceAfter = spaceAfterPt * 20;
-                    pf.bLineSpacingRule = 5;
-                    pf.dyLineSpacing = Math.Max(20, (20 * lineSpacingMultiplePct) / 100);
-                    SendMessage(this.Handle, EM_SETPARAFORMAT, IntPtr.Zero, ref pf);
-                }
-                catch { }
-            }
-
-            protected override void WndProc(ref Message m)
-            {
-                base.WndProc(ref m);
-                if (m.Msg == 0x0007 || m.Msg == 0x0201 || m.Msg == 0x0202 || m.Msg == 0x000F)
-                {
-                    try
+                    Font[] fonts = new Font[] { _fHeading, _fBody, _fBodyBold, _fSubBody, _fSubBold, _fCode, _fCodeBold, _fSubCode, _fSubCodeBold, _fQuote };
+                    for (int i = 0; i < fonts.Length; i++)
                     {
-                        if (this.IsHandleCreated && this.Handle != IntPtr.Zero)
+                        if (fonts[i] != null) { try { fonts[i].Dispose(); } catch { } }
+                    }
+                    _fHeading = _fBody = _fBodyBold = _fSubBody = _fSubBold = _fCode = _fCodeBold = _fSubCode = _fSubCodeBold = _fQuote = null;
+                }
+                base.Dispose(disposing);
+            }
+
+            private static bool IsCjkChar(char ch)
+            {
+                return (ch >= 0x4E00 && ch <= 0x9FFF) ||
+                       (ch >= 0x3400 && ch <= 0x4DBF) ||
+                       (ch >= 0x3000 && ch <= 0x303F) ||
+                       (ch >= 0xFF00 && ch <= 0xFFEF) ||
+                       (ch >= 0x2010 && ch <= 0x2027);
+            }
+
+            private static bool IsClosingPunct(char ch)
+            {
+                return "，。；：、！？）》】”’」』,.;:!?)]:}>".IndexOf(ch) >= 0;
+            }
+
+            private static bool IsOpeningPunct(char ch)
+            {
+                return "（《【“‘「『([<{".IndexOf(ch) >= 0;
+            }
+
+            private static List<string> TokenizeWrapStrings(string text, bool isCode)
+            {
+                var tokens = new List<string>();
+                if (string.IsNullOrEmpty(text)) return tokens;
+                int n = text.Length;
+                int i = 0;
+                while (i < n)
+                {
+                    char c = text[i];
+                    if (char.IsWhiteSpace(c))
+                    {
+                        int start = i;
+                        while (i < n && char.IsWhiteSpace(text[i])) i++;
+                        tokens.Add(text.Substring(start, i - start));
+                    }
+                    else if (IsCjkChar(c))
+                    {
+                        int start = i;
+                        i++;
+                        while (i < n && IsClosingPunct(text[i])) i++;
+                        string tok = text.Substring(start, i - start);
+                        if (tokens.Count > 0 && IsOpeningPunct(tokens[tokens.Count - 1][tokens[tokens.Count - 1].Length - 1]) && !char.IsWhiteSpace(tokens[tokens.Count - 1][0]))
                         {
-                            HideCaret(this.Handle);
+                            tokens[tokens.Count - 1] = tokens[tokens.Count - 1] + tok;
+                        }
+                        else if (tokens.Count > 0 && IsClosingPunct(tok[0]) && tok.Length == 1 && !char.IsWhiteSpace(tokens[tokens.Count - 1][0]))
+                        {
+                            tokens[tokens.Count - 1] = tokens[tokens.Count - 1] + tok;
+                        }
+                        else
+                        {
+                            tokens.Add(tok);
                         }
                     }
-                    catch { }
+                    else
+                    {
+                        int start = i;
+                        while (i < n)
+                        {
+                            char cur = text[i];
+                            if (char.IsWhiteSpace(cur) || IsCjkChar(cur)) break;
+                            i++;
+                            if (isCode && (cur == '/' || cur == '-') && i < n && !char.IsWhiteSpace(text[i]) && text[i] != '-')
+                            {
+                                break;
+                            }
+                            if (!isCode && (cur == '/' || cur == '-') && i < n && (i - start) >= 10 && !char.IsWhiteSpace(text[i]))
+                            {
+                                break;
+                            }
+                        }
+                        string word = text.Substring(start, i - start);
+                        if (tokens.Count > 0 && word.Length == 1 && IsClosingPunct(word[0]) && !char.IsWhiteSpace(tokens[tokens.Count - 1][0]))
+                        {
+                            tokens[tokens.Count - 1] = tokens[tokens.Count - 1] + word;
+                        }
+                        else
+                        {
+                            tokens.Add(word);
+                        }
+                    }
+                }
+                return tokens;
+            }
+
+            private static Size MeasureRun(Graphics g, string text, Font font)
+            {
+                if (string.IsNullOrEmpty(text)) return Size.Empty;
+                Size sz = TextRenderer.MeasureText(g, text, font, new Size(int.MaxValue, int.MaxValue), MeasureFlags);
+                return sz;
+            }
+
+            private void EnsureLayout(Graphics g)
+            {
+                int vw = Math.Max(120, this.Width);
+                if (vw == _lastLayoutWidth && _lines.Count > 0) return;
+                _lastLayoutWidth = vw;
+                _lines.Clear();
+
+                int y = PadTop;
+                bool seenHeading = false;
+
+                for (int bIdx = 0; bIdx < _blocks.Count; bIdx++)
+                {
+                    ChangelogBlock blk = _blocks[bIdx];
+                    if (blk.Type == "blank")
+                    {
+                        if (bIdx + 1 < _blocks.Count && _blocks[bIdx + 1].Type == "heading") continue;
+                        if (_lines.Count > 0) y += 6;
+                        continue;
+                    }
+
+                    bool isHeading = (blk.Type == "heading");
+                    bool isBullet = (blk.Type == "bullet");
+                    bool isSub = (isBullet && blk.Level >= 1);
+                    bool isQuote = (blk.Type == "quote");
+
+                    int lineStep = isHeading ? 21 : (isSub ? 19 : (isQuote ? 19 : (isBullet ? 21 : 20)));
+                    int spaceBefore = isHeading ? (seenHeading ? 10 : 0) : 0;
+                    int spaceAfter = isHeading ? 5 : (isSub ? 7 : (isBullet ? 4 : (isQuote ? 5 : 4)));
+                    int textStartX = isBullet ? (isSub ? (PadLeft + 26) : (PadLeft + 12)) : (isQuote ? (PadLeft + 12) : PadLeft);
+                    int maxLineWidth = Math.Max(60, vw - PadRight - textStartX);
+
+                    Font baseFont = isHeading ? _fHeading : (isQuote ? _fQuote : (isSub ? _fSubBody : _fBody));
+                    Font boldFont = isHeading ? _fHeading : (isSub ? _fSubBold : _fBodyBold);
+                    Font codeFont = isHeading ? _fHeading : (isSub ? _fSubCode : _fCode);
+                    Font boldCodeFont = isHeading ? _fHeading : (isSub ? _fSubCodeBold : _fCodeBold);
+                    Color baseColor = isHeading ? ColorHeading : (isQuote ? ColorQuote : (isSub ? ColorSubBody : ColorBody));
+                    Color boldColor = isHeading ? ColorHeading : (isSub ? ColorSubBold : ColorBodyBold);
+                    Color codeColor = isHeading ? ColorHeading : (isSub ? ColorSubCodeFg : ColorCodeFg);
+
+                    if (isHeading) seenHeading = true;
+                    y += spaceBefore;
+
+                    // Expand runs into wrap-atoms
+                    var atoms = new List<Atom>();
+                    if (blk.Runs != null)
+                    {
+                        for (int r = 0; r < blk.Runs.Count; r++)
+                        {
+                            ChangelogInlineRun run = blk.Runs[r];
+                            if (string.IsNullOrEmpty(run.Text)) continue;
+                            bool isCodeRun = (!isHeading && (run.Kind == "code" || run.Kind == "bold_code"));
+                            Font f = run.Kind == "bold" ? boldFont :
+                                     run.Kind == "code" ? codeFont :
+                                     run.Kind == "bold_code" ? boldCodeFont : baseFont;
+                            Color c = run.Kind == "bold" ? boldColor :
+                                      (run.Kind == "code" || run.Kind == "bold_code") ? codeColor : baseColor;
+                            List<string> toks = TokenizeWrapStrings(run.Text, isCodeRun);
+                            for (int t = 0; t < toks.Count; t++)
+                            {
+                                string tok = toks[t];
+                                Size sz = MeasureRun(g, tok, f);
+                                bool isSp = string.IsNullOrWhiteSpace(tok);
+                                if (!isSp && sz.Width > maxLineWidth && tok.Length > 1)
+                                {
+                                    // Hard-split exceptionally long single tokens
+                                    for (int ci = 0; ci < tok.Length; ci++)
+                                    {
+                                        string ch = tok[ci].ToString();
+                                        Size cs = MeasureRun(g, ch, f);
+                                        atoms.Add(new Atom
+                                        {
+                                            Text = ch,
+                                            Kind = run.Kind,
+                                            RunId = r,
+                                            IsSpace = false,
+                                            Width = cs.Width,
+                                            Height = cs.Height,
+                                            Font = f,
+                                            ForeColor = c
+                                        });
+                                    }
+                                }
+                                else
+                                {
+                                    atoms.Add(new Atom
+                                    {
+                                        Text = tok,
+                                        Kind = run.Kind,
+                                        RunId = r,
+                                        IsSpace = isSp,
+                                        Width = sz.Width,
+                                        Height = sz.Height,
+                                        Font = f,
+                                        ForeColor = c
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+                    // Greedy wrap atoms into visual lines with merged code capsules per line
+                    VisualLine curLine = new VisualLine
+                    {
+                        Y = y,
+                        LineStep = lineStep
+                    };
+                    if (isBullet)
+                    {
+                        curLine.BulletGlyph = isSub ? "◦" : "•";
+                        curLine.BulletX = isSub ? (PadLeft + 14) : (PadLeft + 1);
+                        curLine.BulletColor = isSub ? ColorBullet1 : ColorBullet0;
+                        curLine.BulletFont = isSub ? _fSubBold : _fBodyBold;
+                    }
+
+                    int curX = textStartX;
+                    int prevCodeRunId = -1;
+                    bool isFirstLineOfBlock = true;
+
+                    for (int a = 0; a < atoms.Count; a++)
+                    {
+                        Atom at = atoms[a];
+                        bool isCodeAtom = (!isHeading && (at.Kind == "code" || at.Kind == "bold_code"));
+                        int extraLeftPad = (isCodeAtom && at.RunId != prevCodeRunId) ? 3 : 0;
+                        int extraRightPad = isCodeAtom ? 3 : 0;
+
+                        if (at.IsSpace && curX == textStartX && !isCodeAtom)
+                        {
+                            continue;
+                        }
+
+                        if (!at.IsSpace && curX > textStartX && (curX + extraLeftPad + at.Width + extraRightPad > textStartX + maxLineWidth))
+                        {
+                            // Wrap to new line
+                            _lines.Add(curLine);
+                            y += lineStep;
+                            isFirstLineOfBlock = false;
+                            curLine = new VisualLine { Y = y, LineStep = lineStep };
+                            curX = textStartX;
+                            prevCodeRunId = -1;
+                            extraLeftPad = isCodeAtom ? 3 : 0;
+                        }
+
+                        if (isCodeAtom && at.RunId == prevCodeRunId && curLine.Segments.Count > 0 && curLine.Segments[curLine.Segments.Count - 1].IsCode)
+                        {
+                            PlacedSegment prevSeg = curLine.Segments[curLine.Segments.Count - 1];
+                            prevSeg.Text += at.Text;
+                            Size mergedSz = MeasureRun(g, prevSeg.Text, prevSeg.Font);
+                            prevSeg.Width = mergedSz.Width;
+                            prevSeg.Height = Math.Max(prevSeg.Height, mergedSz.Height);
+                            curX = prevSeg.X + prevSeg.Width + 3;
+                        }
+                        else
+                        {
+                            int drawX = curX + (isCodeAtom ? 3 : 0);
+                            var seg = new PlacedSegment
+                            {
+                                Text = at.Text,
+                                IsCode = isCodeAtom,
+                                RunId = at.RunId,
+                                X = drawX,
+                                Width = at.Width,
+                                Height = at.Height,
+                                Font = at.Font,
+                                ForeColor = at.ForeColor
+                            };
+                            curLine.Segments.Add(seg);
+                            curX = drawX + at.Width + (isCodeAtom ? 3 : 0);
+                            prevCodeRunId = isCodeAtom ? at.RunId : -1;
+                        }
+                    }
+
+                    if (curLine.Segments.Count > 0 || isFirstLineOfBlock)
+                    {
+                        _lines.Add(curLine);
+                        y += lineStep;
+                    }
+                    y += spaceAfter;
+                }
+
+                _contentHeight = y + PadBottom;
+                _maxScroll = Math.Max(0, _contentHeight - this.Height);
+                if (_scrollY > _maxScroll) _scrollY = _maxScroll;
+                if (_scrollY < 0) _scrollY = 0;
+            }
+
+            private Rectangle GetThumbRect()
+            {
+                if (_maxScroll <= 0 || this.Height <= 24) return Rectangle.Empty;
+                int trackTop = 6;
+                int trackH = Math.Max(20, this.Height - 12);
+                int thumbH = Math.Max(28, (int)((long)trackH * this.Height / Math.Max(1, _contentHeight)));
+                if (thumbH > trackH) thumbH = trackH;
+                int avail = trackH - thumbH;
+                int thumbY = trackTop + (_maxScroll > 0 ? (int)((long)avail * _scrollY / _maxScroll) : 0);
+                return new Rectangle(this.Width - ScrollBarWidth - ScrollBarMarginRight, thumbY, ScrollBarWidth, thumbH);
+            }
+
+            public void ScrollBy(int deltaY)
+            {
+                if (_maxScroll <= 0) return;
+                int next = Math.Max(0, Math.Min(_maxScroll, _scrollY + deltaY));
+                if (next != _scrollY)
+                {
+                    _scrollY = next;
+                    this.Invalidate();
+                }
+            }
+
+            public void ScrollToTop()
+            {
+                if (_scrollY != 0) { _scrollY = 0; this.Invalidate(); }
+            }
+
+            public void ScrollToBottom()
+            {
+                if (_scrollY != _maxScroll) { _scrollY = _maxScroll; this.Invalidate(); }
+            }
+
+            protected override void OnMouseWheel(MouseEventArgs e)
+            {
+                ScrollBy(-(e.Delta / 120) * 42);
+                base.OnMouseWheel(e);
+            }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left && _maxScroll > 0)
+                {
+                    Rectangle thumb = GetThumbRect();
+                    Rectangle hitThumb = Rectangle.Inflate(thumb, 3, 0);
+                    if (hitThumb.Contains(e.Location))
+                    {
+                        _draggingThumb = true;
+                        _dragStartMouseY = e.Y;
+                        _dragStartScrollY = _scrollY;
+                        this.Capture = true;
+                        this.Invalidate();
+                    }
+                    else if (e.X >= this.Width - 14)
+                    {
+                        if (e.Y < thumb.Top) ScrollBy(-Math.Max(40, this.Height - 40));
+                        else if (e.Y > thumb.Bottom) ScrollBy(Math.Max(40, this.Height - 40));
+                    }
+                }
+                base.OnMouseDown(e);
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                if (_draggingThumb && _maxScroll > 0)
+                {
+                    Rectangle thumb = GetThumbRect();
+                    int trackH = Math.Max(20, this.Height - 12);
+                    int avail = Math.Max(1, trackH - thumb.Height);
+                    int dy = e.Y - _dragStartMouseY;
+                    int next = _dragStartScrollY + (int)((long)dy * _maxScroll / avail);
+                    next = Math.Max(0, Math.Min(_maxScroll, next));
+                    if (next != _scrollY)
+                    {
+                        _scrollY = next;
+                        this.Invalidate();
+                    }
+                    return;
+                }
+                bool hov = (_maxScroll > 0 && Rectangle.Inflate(GetThumbRect(), 3, 0).Contains(e.Location));
+                if (hov != _thumbHover)
+                {
+                    _thumbHover = hov;
+                    this.Invalidate();
+                }
+                base.OnMouseMove(e);
+            }
+
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                if (_draggingThumb)
+                {
+                    _draggingThumb = false;
+                    this.Capture = false;
+                    this.Invalidate();
+                }
+                base.OnMouseUp(e);
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                if (_thumbHover && !_draggingThumb)
+                {
+                    _thumbHover = false;
+                    this.Invalidate();
+                }
+                base.OnMouseLeave(e);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.Clear(_bgColor);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                EnsureLayout(g);
+
+                using (SolidBrush codeBgBrush = new SolidBrush(ColorCodeBg))
+                {
+                    for (int i = 0; i < _lines.Count; i++)
+                    {
+                        VisualLine ln = _lines[i];
+                        int drawY = ln.Y - _scrollY;
+                        if (drawY + ln.LineStep < -4) continue;
+                        if (drawY > this.Height + 4) break;
+
+                        if (!string.IsNullOrEmpty(ln.BulletGlyph))
+                        {
+                            Size bSz = MeasureRun(g, ln.BulletGlyph, ln.BulletFont);
+                            int by = drawY + (ln.LineStep - bSz.Height) / 2;
+                            TextRenderer.DrawText(g, ln.BulletGlyph, ln.BulletFont, new Point(ln.BulletX, by), ln.BulletColor, MeasureFlags);
+                        }
+
+                        for (int s = 0; s < ln.Segments.Count; s++)
+                        {
+                            PlacedSegment seg = ln.Segments[s];
+                            if (seg.IsCode)
+                            {
+                                int pillH = Math.Min(ln.LineStep - 5, seg.Height + 2);
+                                int pillY = drawY + (ln.LineStep - pillH) / 2;
+                                RectangleF pillRect = new RectangleF(seg.X - 2.5f, pillY, seg.Width + 5f, pillH);
+                                using (GraphicsPath pillPath = CreateDialogRoundedRect(pillRect, 3f))
+                                {
+                                    g.FillPath(codeBgBrush, pillPath);
+                                }
+                                int ty = pillY + (pillH - seg.Height) / 2;
+                                TextRenderer.DrawText(g, seg.Text, seg.Font, new Point(seg.X, ty), seg.ForeColor, MeasureFlags);
+                            }
+                            else
+                            {
+                                int ty = drawY + (ln.LineStep - seg.Height) / 2;
+                                TextRenderer.DrawText(g, seg.Text, seg.Font, new Point(seg.X, ty), seg.ForeColor, MeasureFlags);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle thumb = GetThumbRect();
+                if (!thumb.IsEmpty)
+                {
+                    using (GraphicsPath tp = CreateDialogRoundedRect(new RectangleF(thumb.X, thumb.Y, thumb.Width, thumb.Height), 2.5f))
+                    using (SolidBrush tb = new SolidBrush((_thumbHover || _draggingThumb) ? ColorThumbHover : ColorThumb))
+                    {
+                        g.FillPath(tb, tp);
+                    }
                 }
             }
         }
@@ -1206,171 +1693,6 @@ namespace dekisugiwin.Core
                 catch { }
             }
             return null;
-        }
-
-        private static void PopulateChangelogRichTextBox(ChangelogRichTextBox rtb, string rawNotes, Color cPanelBg)
-        {
-            Color cHeading = ColorTranslator.FromHtml("#923D4D");
-            Color cBulletMark0 = ColorTranslator.FromHtml("#923D4D");
-            Color cBulletMark1 = ColorTranslator.FromHtml("#B06A78");
-            Color cBody = ColorTranslator.FromHtml("#2C3238");
-            Color cBodyBold = ColorTranslator.FromHtml("#201C30");
-            Color cSubBody = ColorTranslator.FromHtml("#586068");
-            Color cSubBold = ColorTranslator.FromHtml("#383F47");
-            Color cCodeFg = ColorTranslator.FromHtml("#8B3647");
-            Color cSubCodeFg = ColorTranslator.FromHtml("#7C4854");
-            Color cQuote = ColorTranslator.FromHtml("#6E747C");
-
-            string codeFamily = DpiFont.HasFontFamily("Consolas") ? "Consolas" : "Courier New";
-
-            using (Font fontHeading = DpiFont.Get("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
-            using (Font fontBody = DpiFont.Get("Microsoft YaHei UI", 8.8f, FontStyle.Regular))
-            using (Font fontBodyBold = DpiFont.Get("Microsoft YaHei UI", 8.8f, FontStyle.Bold))
-            using (Font fontSubBody = DpiFont.Get("Microsoft YaHei UI", 8.2f, FontStyle.Regular))
-            using (Font fontSubBold = DpiFont.Get("Microsoft YaHei UI", 8.2f, FontStyle.Bold))
-            using (Font fontCode = DpiFont.Get(codeFamily, 8.3f, FontStyle.Regular))
-            using (Font fontCodeBold = DpiFont.Get(codeFamily, 8.3f, FontStyle.Bold))
-            using (Font fontSubCode = DpiFont.Get(codeFamily, 7.9f, FontStyle.Regular))
-            using (Font fontSubCodeBold = DpiFont.Get(codeFamily, 7.9f, FontStyle.Bold))
-            using (Font fontQuote = DpiFont.Get("Microsoft YaHei UI", 8.3f, FontStyle.Italic))
-            {
-                rtb.Clear();
-                List<ChangelogBlock> blocks = ParseChangelogBlocks(rawNotes);
-                bool seenHeading = false;
-                bool renderedAny = false;
-
-                for (int i = 0; i < blocks.Count; i++)
-                {
-                    ChangelogBlock blk = blocks[i];
-                    if (blk.Type == "blank")
-                    {
-                        if (i + 1 < blocks.Count && blocks[i + 1].Type == "heading") continue;
-                        if (renderedAny)
-                        {
-                            rtb.Select(rtb.TextLength, 0);
-                            rtb.SelectionFont = fontSubBody;
-                            rtb.SelectionColor = cBody;
-                            rtb.SelectionBackColor = cPanelBg;
-                            rtb.SelectedText = "\n";
-                            rtb.SetParagraphSpacing(0, 2, 100);
-                        }
-                        continue;
-                    }
-
-                    if (renderedAny)
-                    {
-                        rtb.Select(rtb.TextLength, 0);
-                        rtb.SelectionFont = fontBody;
-                        rtb.SelectionColor = cBody;
-                        rtb.SelectionBackColor = cPanelBg;
-                        rtb.SelectedText = "\n";
-                    }
-
-                    int blockStart = rtb.TextLength;
-                    bool isHeading = (blk.Type == "heading");
-                    bool isBullet = (blk.Type == "bullet");
-                    bool isSub = (isBullet && blk.Level >= 1);
-                    bool isQuote = (blk.Type == "quote");
-
-                    Font baseFont = isHeading ? fontHeading : (isQuote ? fontQuote : (isSub ? fontSubBody : fontBody));
-                    Font boldFont = isHeading ? fontHeading : (isSub ? fontSubBold : fontBodyBold);
-                    Font codeFont = isSub ? fontSubCode : fontCode;
-                    Font boldCodeFont = isSub ? fontSubCodeBold : fontCodeBold;
-                    Color baseColor = isHeading ? cHeading : (isQuote ? cQuote : (isSub ? cSubBody : cBody));
-                    Color boldColor = isHeading ? cHeading : (isSub ? cSubBold : cBodyBold);
-
-                    if (isBullet)
-                    {
-                        rtb.Select(rtb.TextLength, 0);
-                        rtb.SelectionFont = isSub ? fontSubBold : fontBodyBold;
-                        rtb.SelectionColor = isSub ? cBulletMark1 : cBulletMark0;
-                        rtb.SelectionBackColor = cPanelBg;
-                        rtb.SelectedText = isSub ? "◦ " : "• ";
-                    }
-
-                    if (blk.Runs != null)
-                    {
-                        for (int r = 0; r < blk.Runs.Count; r++)
-                        {
-                            ChangelogInlineRun run = blk.Runs[r];
-                            if (string.IsNullOrEmpty(run.Text)) continue;
-                            rtb.Select(rtb.TextLength, 0);
-                            if (run.Kind == "bold")
-                            {
-                                rtb.SelectionFont = boldFont;
-                                rtb.SelectionColor = boldColor;
-                                rtb.SelectionBackColor = cPanelBg;
-                            }
-                            else if (run.Kind == "code")
-                            {
-                                rtb.SelectionFont = isHeading ? fontHeading : codeFont;
-                                rtb.SelectionColor = isHeading ? cHeading : (isSub ? cSubCodeFg : cCodeFg);
-                                rtb.SelectionBackColor = cPanelBg;
-                            }
-                            else if (run.Kind == "bold_code")
-                            {
-                                rtb.SelectionFont = isHeading ? fontHeading : boldCodeFont;
-                                rtb.SelectionColor = isHeading ? cHeading : (isSub ? cSubCodeFg : cCodeFg);
-                                rtb.SelectionBackColor = cPanelBg;
-                            }
-                            else
-                            {
-                                rtb.SelectionFont = baseFont;
-                                rtb.SelectionColor = baseColor;
-                                rtb.SelectionBackColor = cPanelBg;
-                            }
-                            rtb.SelectedText = run.Text;
-                        }
-                    }
-
-                    // Ensure trailing background color never bleeds
-                    rtb.Select(rtb.TextLength, 0);
-                    rtb.SelectionBackColor = cPanelBg;
-
-                    int blockLen = rtb.TextLength - blockStart;
-                    rtb.Select(blockStart, Math.Max(0, blockLen));
-                    rtb.SelectionRightIndent = 12;
-                    if (isHeading)
-                    {
-                        rtb.SelectionIndent = 0;
-                        rtb.SelectionHangingIndent = 0;
-                        rtb.SetParagraphSpacing(seenHeading ? 9 : 0, 3, 108);
-                        seenHeading = true;
-                    }
-                    else if (isBullet)
-                    {
-                        if (isSub)
-                        {
-                            rtb.SelectionIndent = 18;
-                            rtb.SelectionHangingIndent = 11;
-                            rtb.SetParagraphSpacing(0, 6, 108);
-                        }
-                        else
-                        {
-                            rtb.SelectionIndent = 4;
-                            rtb.SelectionHangingIndent = 12;
-                            rtb.SetParagraphSpacing(2, 3, 112);
-                        }
-                    }
-                    else if (isQuote)
-                    {
-                        rtb.SelectionIndent = 12;
-                        rtb.SelectionHangingIndent = 0;
-                        rtb.SetParagraphSpacing(2, 4, 106);
-                    }
-                    else
-                    {
-                        rtb.SelectionIndent = 0;
-                        rtb.SelectionHangingIndent = 0;
-                        rtb.SetParagraphSpacing(2, 3, 108);
-                    }
-
-                    renderedAny = true;
-                }
-
-                rtb.Select(0, 0);
-                rtb.ScrollToCaret();
-            }
         }
 
         public static bool ShowChangelogDialog(Form owner, string latestVersion, string changelog)
@@ -1557,18 +1879,13 @@ namespace dekisugiwin.Core
                     }
                 };
 
-                ChangelogRichTextBox rtbLog = new ChangelogRichTextBox
+                ChangelogRichView changelogView = new ChangelogRichView(changelog, cPanelBg)
                 {
-                    Location = new Point(12, 8),
-                    Size = new Size(456, 260),
-                    BackColor = cPanelBg,
-                    ForeColor = cText,
-                    Font = fontYahei
+                    Location = new Point(3, 3),
+                    Size = new Size(474, 270)
                 };
-                cardPanel.Controls.Add(rtbLog);
+                cardPanel.Controls.Add(changelogView);
                 dlg.Controls.Add(cardPanel);
-                rtbLog.CreateControl();
-                PopulateChangelogRichTextBox(rtbLog, changelog, cPanelBg);
 
                 UpdateModeSwitch modeSwitch = null;
                 if (showModeSwitch)
@@ -1589,12 +1906,23 @@ namespace dekisugiwin.Core
                     dlg.Controls.Add(modeSwitch);
                 }
 
+                MouseEventHandler forwardWheel = (s, e) =>
+                {
+                    if (!changelogView.ClientRectangle.Contains(changelogView.PointToClient(Cursor.Position)))
+                    {
+                        changelogView.ScrollBy(-(e.Delta / 120) * 42);
+                    }
+                };
+                dlg.MouseWheel += forwardWheel;
+                btnLater.MouseWheel += forwardWheel;
+                btnUpdate.MouseWheel += forwardWheel;
+                if (modeSwitch != null) modeSwitch.MouseWheel += forwardWheel;
+
                 dlg.AcceptButton = btnUpdate;
                 dlg.CancelButton = btnLater;
                 dlg.Shown += (s, e) =>
                 {
-                    rtbLog.Select(0, 0);
-                    rtbLog.ScrollToCaret();
+                    changelogView.ScrollToTop();
                     btnUpdate.Focus();
                 };
                 dlg.KeyDown += (s, e) =>
@@ -1603,6 +1931,36 @@ namespace dekisugiwin.Core
                     {
                         dlg.DialogResult = DialogResult.Cancel;
                         dlg.Close();
+                    }
+                    else if (e.KeyCode == Keys.Down)
+                    {
+                        changelogView.ScrollBy(36);
+                        e.Handled = true;
+                    }
+                    else if (e.KeyCode == Keys.Up)
+                    {
+                        changelogView.ScrollBy(-36);
+                        e.Handled = true;
+                    }
+                    else if (e.KeyCode == Keys.PageDown)
+                    {
+                        changelogView.ScrollBy(220);
+                        e.Handled = true;
+                    }
+                    else if (e.KeyCode == Keys.PageUp)
+                    {
+                        changelogView.ScrollBy(-220);
+                        e.Handled = true;
+                    }
+                    else if (e.KeyCode == Keys.Home)
+                    {
+                        changelogView.ScrollToTop();
+                        e.Handled = true;
+                    }
+                    else if (e.KeyCode == Keys.End)
+                    {
+                        changelogView.ScrollToBottom();
+                        e.Handled = true;
                     }
                 };
 
@@ -2135,9 +2493,9 @@ namespace dekisugiwin.Core
             else
             {
                 setProgress(70, "正在停止核心进程... / Stopping core engine...", "正在释放端口并恢复系统代理...\r\nReleasing ports and restoring system proxy...");
-                try { CoreLifecycleEngine.SetSystemProxy(false); } catch { }
+                try { CoreLifecycleEngine.SetSystemProxy(false); } catch (Exception ex) { AppLogger.Error("SelfUpdate.DisableSystemProxy", ex); }
                 string stopErr = "";
-                try { CoreLifecycleEngine.TryStopCoreProcess(out stopErr, true); } catch { }
+                try { CoreLifecycleEngine.TryStopCoreProcess(out stopErr, true); } catch (Exception ex) { AppLogger.Error("SelfUpdate.StopCore", ex); }
 
                 for (int k = 0; k < 25; k++)
                 {
@@ -2208,7 +2566,10 @@ namespace dekisugiwin.Core
                         skipConfigMigration = true;
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    AppLogger.Error("SelfUpdate.CompareDefaultYaml", ex);
+                }
             }
 
             if (!skipConfigMigration && !string.IsNullOrEmpty(tplPath) && File.Exists(tplPath))
@@ -2234,7 +2595,10 @@ namespace dekisugiwin.Core
                             if (mEn.Success) savedTun = mEn.Groups[1].Value.Equals("true", StringComparison.OrdinalIgnoreCase);
                         }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Error("SelfUpdate.ReadOldConfig", ex);
+                    }
                 }
 
                 try
@@ -2263,7 +2627,10 @@ namespace dekisugiwin.Core
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    AppLogger.Error("SelfUpdate.MigrateConfig", ex);
+                }
             }
             setProgress(94, "用户配置检查完成 / Configuration ready", "订阅地址与系统设置已保留...\r\nSubscriptions and system settings preserved...");
 

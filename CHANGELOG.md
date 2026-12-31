@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.7] - 2026-12-31
+
+### Changed & Improved / 变更与优化
+- **更新日志弹窗升级为自绘双缓冲 GDI+ 莫兰迪渲染器（`ChangelogRichView`）**：[`UpdateService.cs`](src-cs/Core/UpdateService.cs) 以自绘 `ChangelogRichView` 替代 `RichTextBox`，实现紧贴字高的 `#ECE8DF` 圆角行内代码胶囊（并强制保留 ≥5px 行间净空避免相邻行贴合）、`NoPrefix` 原样显示 `&`、中英混排精确悬挂缩进折行，以及支持滚轮/拖拽/键盘的 5px 莫兰迪圆角滚动条，视觉对齐 Linux GTK3 更新弹窗。
+  - **Custom double-buffered GDI+ changelog renderer (`ChangelogRichView`)**: Replaced `RichTextBox` in `UpdateService.cs` with a custom `ChangelogRichView` featuring tight `#ECE8DF` rounded inline-code capsules (clamped for ≥5px clean inter-line gaps), `NoPrefix` literal ampersand rendering, CJK + word hanging-indent wrapping, and a sleek 5px Morandi scrollbar matching the Linux GTK3 update dialog.
+
+### Security & Reliability / 安全与稳定性加固
+- **YAML 覆写引擎新增定点 Fail-Closed 锚点/别名守卫**：[`YamlMergeEngine.cs`](src-cs/Core/YamlMergeEngine.cs) 新增 `ContainsUnsupportedYamlAnchorOrAlias()` 与 `AssertNoAnchorsInRewriteTarget()`，在 `AssembleRuntimeYaml` 进入 AST 重写分支（`ports.yaml`、`rules.yaml` 与基础 `rules:`、`nodes.yaml` 与基础 `proxies:`）时检测 `&anchor` / `*alias`（自动忽略引号字符串、注释、URL 查询参数与块标量正文）并明确阻断提示，消除静默语义漂移风险，同时 100% 保持 [`config/default.yaml`](config/default.yaml) 原有合法锚点（`&Time` / `&p` / `&proxy_groups` / `&region-anchor`）原样工作。
+  - **Targeted fail-closed YAML anchor/alias guard**: Added `ContainsUnsupportedYamlAnchorOrAlias()` and `AssertNoAnchorsInRewriteTarget()` in `YamlMergeEngine.cs` strictly on AST rewrite targets (`ports.yaml`, `rules.yaml` + base `rules:`, `nodes.yaml` + base `proxies:`) while ignoring quotes, comments, URL query strings, and block scalars—preventing silent semantic drift without affecting untouched anchors in `config/default.yaml`.
+- **核心生命周期与自更新业务路径补齐异常日志**：为 [`CoreLifecycleEngine.Process.cs`](src-cs/Core/CoreLifecycleEngine.Process.cs)、[`CoreLifecycleEngine.Network.cs`](src-cs/Core/CoreLifecycleEngine.Network.cs)、[`CoreLifecycleEngine.SystemServices.cs`](src-cs/Core/CoreLifecycleEngine.SystemServices.cs) 与 [`UpdateService.cs`](src-cs/Core/UpdateService.cs) 中 32 处关键业务分支的静默 `catch` 补齐 `AppLogger.Error` 记录（进程启停、系统代理备份/还原、TUN 切换与网络恢复、计划任务/UWP 回环豁免、TLS/哈希解析与自更新配置迁移），显著提升线上排障可观测性。
+  - **Core lifecycle & updater exception observability**: Added `AppLogger.Error` logging to 32 genuine business-path silent `catch` blocks across `CoreLifecycleEngine.{Process,Network,SystemServices}.cs` and `UpdateService.cs` (process lifecycle, system proxy backup/restore, TUN & network recovery, scheduled tasks/UWP loopback, TLS/hash parsing, and self-update config migration).
+
+### Testing / 自动化测试
+- [`tests/Test-SecurityHardening.ps1`](tests/Test-SecurityHardening.ps1) 新增 `P0-6i`（锚点/别名词法边界与 AST 重写目标阻断/放行回归断言），自动化测试套件扩展至 **191 项断言**。
+  - **YAML anchor guard regression tests**: Added `P0-6i` in `tests/Test-SecurityHardening.ps1` covering anchor/alias lexical boundaries and rewrite-target fail-closed behavior (**191 assertions** total).
+
 ## [1.0.6] - 2026-12-30
 
 ### Added / 新增

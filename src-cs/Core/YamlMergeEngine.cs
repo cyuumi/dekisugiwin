@@ -1959,6 +1959,112 @@ namespace dekisugiwin.Core
             return AssembleRuntimeYaml(baseYaml, portsYaml, dnsYaml, snifferYaml, hostsYaml, rulesYaml, "");
         }
 
+        public static bool ContainsUnsupportedYamlAnchorOrAlias(string yamlBlock, out string detectedToken)
+        {
+            detectedToken = "";
+            if (string.IsNullOrEmpty(yamlBlock)) return false;
+
+            string[] lines = yamlBlock.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n');
+            bool inBlockScalar = false;
+            int blockScalarBaseIndent = 0;
+
+            for (int li = 0; li < lines.Length; li++)
+            {
+                string line = lines[li];
+                int indent = 0;
+                while (indent < line.Length && (line[indent] == ' ' || line[indent] == '\t')) indent++;
+                string trimmed = (indent < line.Length) ? line.Substring(indent) : "";
+
+                if (inBlockScalar)
+                {
+                    if (trimmed.Length == 0 || indent > blockScalarBaseIndent)
+                    {
+                        continue;
+                    }
+                    inBlockScalar = false;
+                }
+
+                if (trimmed.Length == 0 || trimmed[0] == '#') continue;
+
+                // Strip unquoted trailing comment and ignore quoted string contents
+                bool inSingle = false;
+                bool inDouble = false;
+                bool escaped = false;
+                var unquotedSb = new StringBuilder(trimmed.Length);
+                for (int ci = 0; ci < trimmed.Length; ci++)
+                {
+                    char ch = trimmed[ci];
+                    if (inSingle)
+                    {
+                        if (ch == '\'')
+                        {
+                            if (ci + 1 < trimmed.Length && trimmed[ci + 1] == '\'')
+                            {
+                                ci++;
+                            }
+                            else
+                            {
+                                inSingle = false;
+                            }
+                        }
+                        continue;
+                    }
+                    if (inDouble)
+                    {
+                        if (escaped) { escaped = false; continue; }
+                        if (ch == '\\') { escaped = true; continue; }
+                        if (ch == '"') { inDouble = false; }
+                        continue;
+                    }
+                    if (ch == '\'') { inSingle = true; unquotedSb.Append(' '); continue; }
+                    if (ch == '"') { inDouble = true; unquotedSb.Append(' '); continue; }
+                    if (ch == '#' && (ci == 0 || char.IsWhiteSpace(trimmed[ci - 1])))
+                    {
+                        break;
+                    }
+                    unquotedSb.Append(ch);
+                }
+
+                string u = unquotedSb.ToString().TrimEnd();
+                if (u.Length == 0) continue;
+
+                // Check merge key `<<:`
+                if (Regex.IsMatch(u, @"(?:^|-\s+|,\s*|\{\s*)<<\s*:"))
+                {
+                    detectedToken = "<<:";
+                    return true;
+                }
+
+                // Check anchor (&name) or alias (*name) only after YAML structural delimiters
+                Match mAnchor = Regex.Match(u, @"(?:^|[\s:\[{,\-])([&*][A-Za-z0-9_\-]+)(?=$|[\s:\]},])");
+                if (mAnchor.Success)
+                {
+                    detectedToken = mAnchor.Groups[1].Value;
+                    return true;
+                }
+
+                // Detect start of literal/folded block scalar so its body lines are skipped
+                if (Regex.IsMatch(u, @":\s*[|>][+\-0-9]*\s*$"))
+                {
+                    inBlockScalar = true;
+                    blockScalarBaseIndent = indent;
+                }
+            }
+
+            return false;
+        }
+
+        private static void AssertNoAnchorsInRewriteTarget(string partLabel, string yamlText)
+        {
+            string token;
+            if (ContainsUnsupportedYamlAnchorOrAlias(yamlText, out token))
+            {
+                throw new InvalidOperationException(
+                    "检测到待重写区块 (" + partLabel + ") 包含 YAML 锚点/别名 (" + token + ")，为防止覆写引发静默语义漂移已中止合并。请先移除该区块内的锚点/别名，或关闭对应覆写。\n" +
+                    "Detected YAML anchor/alias (" + token + ") inside rewrite target (" + partLabel + "). Merge aborted (fail-closed) to prevent silent semantic drift. Remove anchors/aliases in that block or disable this override.");
+            }
+        }
+
         public static string AssembleRuntimeYaml(
             string baseYaml,
             string portsYaml,
@@ -2006,6 +2112,7 @@ namespace dekisugiwin.Core
 
             if (hasPorts)
             {
+                AssertNoAnchorsInRewriteTarget("ports.yaml", portsYaml);
                 YamlMapNode portsMap = ParseTopLevelMap(portsYaml);
                 for (int i = 0; i < portsMap.Entries.Count; i++)
                 {
@@ -2048,11 +2155,14 @@ namespace dekisugiwin.Core
 
             if (hasRules)
             {
+                AssertNoAnchorsInRewriteTarget("rules.yaml", rulesYaml);
                 YamlMapNode rulesOvMap = ParseTopLevelMap(rulesYaml);
                 YamlNode currentRules = null;
                 if (blockIndexByKey.ContainsKey("rules"))
                 {
-                    YamlMapNode parsedBaseRules = ParseTopLevelMap(baseBlocks[blockIndexByKey["rules"]].RawText);
+                    string baseRulesRaw = baseBlocks[blockIndexByKey["rules"]].RawText;
+                    AssertNoAnchorsInRewriteTarget("base rules:", baseRulesRaw);
+                    YamlMapNode parsedBaseRules = ParseTopLevelMap(baseRulesRaw);
                     currentRules = parsedBaseRules.GetValue("rules");
                 }
                 for (int i = 0; i < rulesOvMap.Entries.Count; i++)
@@ -2073,6 +2183,11 @@ namespace dekisugiwin.Core
 
             if (hasNodes)
             {
+                AssertNoAnchorsInRewriteTarget("nodes.yaml", nodesYaml);
+                if (blockIndexByKey.ContainsKey("proxies"))
+                {
+                    AssertNoAnchorsInRewriteTarget("base proxies:", baseBlocks[blockIndexByKey["proxies"]].RawText);
+                }
                 YamlMapNode nodesOvMap = ParseTopLevelMap(nodesYaml);
                 var incSeq = nodesOvMap.GetValue("proxies") as YamlSeqNode;
                 var incNodes = new List<YamlMapNode>();

@@ -73,7 +73,9 @@ namespace dekisugiwin.Core
                 el.SetAttribute("Override", ovr ?? "");
                 root.AppendChild(el);
                 doc.Save(SettingsPath);
-            } catch {}
+            } catch (Exception ex) {
+                AppLogger.Error("TrySaveOriginalSystemProxyToSettings", ex);
+            }
         }
     }
 
@@ -194,7 +196,7 @@ namespace dekisugiwin.Core
                         rk.SetValue("ProxyEnable", 1, RegistryValueKind.DWord);
                     }
                 }
-                try { UpdateWinInetConnectionProxyBit(true); } catch {}
+                try { UpdateWinInetConnectionProxyBit(true); } catch (Exception ex) { AppLogger.Error("SetSystemProxy.UpdateConnBit(true)", ex); }
                 RefreshWinInet();
             } else {
                 bool hadSavedProxy;
@@ -214,7 +216,7 @@ namespace dekisugiwin.Core
                             rk.SetValue("ProxyOverride", bakOvr, RegistryValueKind.String);
                         }
                     }
-                    try { UpdateWinInetConnectionProxyBit(bakEn == 1); } catch {}
+                    try { UpdateWinInetConnectionProxyBit(bakEn == 1); } catch (Exception ex) { AppLogger.Error("SetSystemProxy.UpdateConnBit(restore)", ex); }
                     RefreshWinInet();
                     return true;
                 }, out hadSavedProxy, out restoredEnableBit);
@@ -227,7 +229,7 @@ namespace dekisugiwin.Core
                             try { rk.DeleteValue("ProxyServer", false); } catch {}
                         }
                     }
-                    try { UpdateWinInetConnectionProxyBit(false); } catch {}
+                    try { UpdateWinInetConnectionProxyBit(false); } catch (Exception ex) { AppLogger.Error("SetSystemProxy.UpdateConnBit(false)", ex); }
                     RefreshWinInet();
                 }
             }
@@ -336,7 +338,9 @@ namespace dekisugiwin.Core
             if (GetIpInterfaceEntry(ref row) == 0) {
                 return (row.ForwardingEnabled != 0);
             }
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("QueryIpv4ForwardingNative", ex);
+        }
         return null;
     }
 
@@ -636,7 +640,9 @@ namespace dekisugiwin.Core
                             doc.Load(settingsPath);
                             var node = (doc.DocumentElement != null) ? doc.DocumentElement.SelectSingleNode("TunConfig") : null;
                             if (node != null) tunBlock = node.InnerText;
-                        } catch {}
+                        } catch (Exception ex) {
+                            AppLogger.Error("UpdateYamlTunEnable.ReadTunConfig", ex);
+                        }
                     }
                 }
             }

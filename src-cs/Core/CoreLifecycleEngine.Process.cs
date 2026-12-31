@@ -388,7 +388,9 @@ namespace dekisugiwin.Core
                     } else if (_lastLaunchedCorePid > 0 && p.Id == _lastLaunchedCorePid) {
                         keep = true;
                     }
-                } catch {}
+                } catch (Exception ex) {
+                    AppLogger.Error("FindOwnCoreProcesses.Inspect", ex);
+                }
                 if (keep) {
                     matched.Add(p);
                 } else {
@@ -610,7 +612,9 @@ namespace dekisugiwin.Core
                     }
                 }
             }
-        } catch {}
+        } catch (Exception ex) {
+            AppLogger.Error("IsTunEnabledInConfigFile", ex);
+        }
         return false;
     }
 
@@ -705,12 +709,12 @@ namespace dekisugiwin.Core
         Action stopCoreFast)
     {
         if (Interlocked.Exchange(ref guardFlag, 1) != 0) return false;
-        if (disableProxy != null) { try { disableProxy(); } catch {} }
+        if (disableProxy != null) { try { disableProxy(); } catch (Exception ex) { AppLogger.Error("ShutdownCleanup.DisableProxyPre", ex); } }
         bool running = false;
-        if (isCoreRunning != null) { try { running = isCoreRunning(); } catch {} }
+        if (isCoreRunning != null) { try { running = isCoreRunning(); } catch (Exception ex) { AppLogger.Error("ShutdownCleanup.IsCoreRunning", ex); } }
         if (running && stopCoreFast != null) {
-            try { stopCoreFast(); } catch {}
-            if (disableProxy != null) { try { disableProxy(); } catch {} }
+            try { stopCoreFast(); } catch (Exception ex) { AppLogger.Error("ShutdownCleanup.StopCoreFast", ex); }
+            if (disableProxy != null) { try { disableProxy(); } catch (Exception ex) { AppLogger.Error("ShutdownCleanup.DisableProxyPost", ex); } }
         }
         return true;
     }
@@ -851,7 +855,9 @@ namespace dekisugiwin.Core
                         if (!IsCoreRunning()) {
                             FlushDns();
                         }
-                    } catch {}
+                    } catch (Exception ex) {
+                        AppLogger.Error("StopCoreProcess.DelayedFlushDns", ex);
+                    }
                 });
             }
             return allExited;
